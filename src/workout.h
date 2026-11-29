@@ -61,6 +61,49 @@ inline int hrZone(int hr, int age) {
     return pct >= 0.9 ? 5 : pct >= 0.8 ? 4 : pct >= 0.7 ? 3 : pct >= 0.6 ? 2 : pct >= 0.5 ? 1 : 0;
 }
 
+// ---- preset programs. Resistance programs are a list of equal-length steps over the chosen length.
+enum class Program { Hills, Intervals, Pyramid, FatBurn, Cardio };
+inline bool isHrProgram(Program p) { return p == Program::FatBurn || p == Program::Cardio; }
+inline int programSteps(Program p, int minutes) { return p == Program::Pyramid ? 15 : minutes; }
+inline double stepSecs(Program p, int minutes) { return minutes * 60.0 / programSteps(p, minutes); }
+inline int stepLevel(Program p, int i) {
+    static const int hills[10] = { 6, 8, 10, 12, 14, 16, 14, 12, 10, 8 };  // one per minute, repeating
+    if (p == Program::Hills) return hills[i % 10];
+    if (p == Program::Intervals) return i % 3 == 2 ? 18 : 6;                // 2 min easy, 1 min hard
+    return i <= 7 ? 6 + 2 * i : 20 - 2 * (i - 7);                          // Pyramid: 6 to 20 by 2 and back
+}
+inline int programStep(Program p, double t, int minutes) { return std::min(programSteps(p, minutes) - 1, (int)(t / stepSecs(p, minutes))); }
+inline int programLevel(Program p, double t, int minutes) { return stepLevel(p, programStep(p, t, minutes)); }
+// Seconds from t until the level next changes, or until the program ends if it doesn't.
+inline double nextChange(Program p, double t, int minutes) {
+    int n = programSteps(p, minutes), i = programStep(p, t, minutes), k = i + 1;
+    while (k < n && stepLevel(p, k) == stepLevel(p, i)) k++;
+    return k * stepSecs(p, minutes) - t;
+}
+// Heart-rate programs' target as a fraction of max heart rate.
+inline double hrTargetLo(Program p) { return p == Program::FatBurn ? 0.6 : 0.7; }
+
+// Steers resistance to hold heart rate between lo and hi. Tick it only while the main part is moving.
+struct HrSteer {
+    static constexpr int kStart = 6, kMax = 24;
+    enum Prompt { NONE, PEDAL_FASTER, EASE_OFF, LOST };
+    int level = kStart;
+    double sinceAdjust = 0, belowFor = 0;
+    Prompt prompt = NONE;
+    void tick(double dt, int hr, int lo, int hi, double cadence) {
+        if (hr <= 0) { prompt = LOST; return; }  // resistance holds until the monitor is back
+        belowFor = hr < lo ? belowFor + dt : 0;
+        if ((sinceAdjust += dt) >= 30) {
+            sinceAdjust -= 30;
+            if (hr < lo) level = std::min(level + 1, kMax);
+            else if (hr > hi) level = std::max(level - 1, 1);
+        }
+        prompt = hr < lo && ((belowFor >= 120 && level == kMax) || cadence < 60) ? PEDAL_FASTER
+               : hr > hi && level == 1                                         ? EASE_OFF
+                                                                               : NONE;
+    }
+};
+
 enum class Phase { Warmup, Main, Cooldown, Done };
 
 // One per second of moving time; its index is the time in seconds. hr 0 = none.
@@ -74,6 +117,8 @@ struct Workout {
     double weightKg = 0;  // from the profile, 0 = not set: no calories
     double kcal = 0, hrSum = 0, hrSecs = 0, maxHr = 0, zoneSecs[6] = {};  // zoneSecs[0] = below zone 1
     double avgHr() const { return hrSecs > 0 ? hrSum / hrSecs : 0; }
+    double mainLength = 0;  // seconds of pedalling after which the main part ends by itself; 0 = only End ends it
+    bool endedEarly() const { return mainLength > 0 && mainMoving < mainLength; }
 
     Phase phase = Phase::Warmup;
     double phaseLeft = kWarmup;  // seconds left in warm-up or cool-down
@@ -112,7 +157,7 @@ struct Workout {
         for (sampleAcc += dt; sampleAcc >= 1; sampleAcc -= 1)
             samples.push_back({ (float)cadence, (float)power, (float)distanceM, phase, resistance, hr });
         if (phase == Phase::Main) {
-            mainMoving += dt;
+            if ((mainMoving += dt) >= mainLength && mainLength > 0) next();
         } else if ((phaseLeft -= dt) <= 0) {
             next();
         }

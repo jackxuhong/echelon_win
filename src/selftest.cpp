@@ -22,6 +22,55 @@ int main() {
     CHECK(hrZone(90, 38) == 0 && hrZone(91, 38) == 1 && hrZone(127, 38) == 2 && hrZone(128, 38) == 3);
     CHECK(hrZone(163, 38) == 4 && hrZone(164, 38) == 5 && hrZone(150, 0) == 0 && hrZone(0, 38) == 0);
     CHECK(approx(kcalPerMin(150, 75), 10.875));  // the spec's example
+    {   // preset programs
+        using P = Program;
+        CHECK(programLevel(P::Hills, 0, 30) == 6 && programLevel(P::Hills, 299, 30) == 14 && programLevel(P::Hills, 300, 30) == 16);
+        CHECK(programLevel(P::Hills, 600, 30) == 6 && programLevel(P::Hills, 1799, 30) == 8);  // repeats every 10 min
+        CHECK(programLevel(P::Intervals, 119, 20) == 6 && programLevel(P::Intervals, 120, 20) == 18 && programLevel(P::Intervals, 180, 20) == 6);
+        // Pyramid: 15 equal steps, 6 up to 20 and back; 2 min each at 30 min, 80 s at 20 min
+        CHECK(programLevel(P::Pyramid, 119, 30) == 6 && programLevel(P::Pyramid, 120, 30) == 8 && programLevel(P::Pyramid, 840, 30) == 20);
+        CHECK(programLevel(P::Pyramid, 960, 30) == 18 && programLevel(P::Pyramid, 1799, 30) == 6 && programLevel(P::Pyramid, 1800, 30) == 6);
+        CHECK(programLevel(P::Pyramid, 79, 20) == 6 && programLevel(P::Pyramid, 80, 20) == 8);
+        CHECK(approx(nextChange(P::Hills, 41, 30), 19) && approx(nextChange(P::Intervals, 10, 20), 110));
+        CHECK(approx(nextChange(P::Intervals, 1150, 20), 50));  // no change left: counts down to the end
+    }
+    {   // heart-rate steering: one level per 30 s toward the zone, prompts, lost monitor
+        HrSteer s;
+        for (int i = 0; i < 4 * 30 - 1; i++) s.tick(0.25, 100, 109, 127, 80);
+        CHECK(s.level == HrSteer::kStart && s.prompt == HrSteer::NONE);
+        s.tick(0.25, 100, 109, 127, 80);
+        CHECK(s.level == HrSteer::kStart + 1);
+        s.tick(0.25, 100, 109, 127, 55);
+        CHECK(s.prompt == HrSteer::PEDAL_FASTER);  // below target and cadence under 60
+        for (int i = 0; i < 4 * 60 * 10; i++) s.tick(0.25, 100, 109, 127, 80);
+        CHECK(s.level == HrSteer::kMax && s.prompt == HrSteer::PEDAL_FASTER);  // stuck at 24 for 2 min
+        s.tick(0.25, 115, 109, 127, 80);
+        CHECK(s.prompt == HrSteer::NONE);
+        int before = s.level;
+        for (int i = 0; i < 4 * 120; i++) s.tick(0.25, 0, 109, 127, 80);
+        CHECK(s.level == before && s.prompt == HrSteer::LOST);
+        for (int i = 0; i < 4 * 60 * 15; i++) s.tick(0.25, 150, 109, 127, 80);
+        CHECK(s.level == 1 && s.prompt == HrSteer::EASE_OFF);
+    }
+    {   // a preset's main part ends by itself at its length
+        Workout w;
+        w.mainLength = 1200;
+        w.skip();
+        run(w, 1199.75, 80, 100);
+        CHECK(w.phase == Phase::Main);
+        run(w, 0.25, 80, 100);
+        CHECK(w.phase == Phase::Cooldown && !w.endedEarly());
+        Workout e;
+        e.mainLength = 1200;
+        e.skip();
+        run(e, 60, 80, 100);
+        e.end();
+        CHECK(e.phase == Phase::Cooldown && e.endedEarly());
+        Workout f;  // free ride: never early
+        f.skip();
+        f.end();
+        CHECK(!f.endedEarly());
+    }
     {   // calories need a weight, zones need an age, pauses count for neither
         Workout w;
         w.skip();
@@ -152,16 +201,18 @@ int main() {
         w.end();
         run(w, 60, 70, 60, 120);
         SYSTEMTIME s = { 2026, 11, 0, 28, 18, 30, 5, 0 };
-        CHECK(saveWorkout(L"Alex", s, L"Free ride", w));
-        CHECK(!saveWorkout(L"Alex", s, L"Free ride", w));  // never overwrites
-        Workout bare;  // no weight, age or monitor
+        CHECK(saveWorkout(L"Alex", s, L"Free ride", L"", w));
+        CHECK(!saveWorkout(L"Alex", s, L"Free ride", L"", w));  // never overwrites
+        Workout bare;  // no weight, age or monitor; a 20-minute preset ended after 5
+        bare.mainLength = 1200;
         bare.skip();
         run(bare, 300, 80, 100);
         s.wHour = 7;
-        CHECK(saveWorkout(L"Alex", s, L"Free ride", bare));
+        CHECK(saveWorkout(L"Alex", s, L"Preset", L"Hills", bare));
         auto list = listWorkouts(L"Alex");
         CHECK(list.size() == 2 && list[0].start.wHour == 18 && list[1].start.wHour == 7);  // newest first
         CHECK(list[0].mode == L"Free ride" && list[0].start.wDayOfWeek == 6 && approx(list[0].moving, 420));
+        CHECK(list[1].mode == L"Hills · 20 min");
         CHECK(std::fabs(list[0].distanceM - w.distanceM) < 1 && approx(list[0].avgPower, std::round(w.avgPower())));
         CHECK(approx(list[0].kcal, std::round(w.kcal)) && approx(list[0].avgHr, std::round(w.avgHr())) && list[0].maxHr == 140);
         CHECK(approx(list[0].zoneSecs[3], 300) && approx(list[0].zoneSecs[1], 60) && approx(list[0].zoneSecs[2], 60));

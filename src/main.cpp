@@ -3,9 +3,10 @@
 //   --sim             fake a pedalling bike (space bar toggles pedalling)
 //   --window          run in a 1366x768 window instead of full screen
 //   --data DIR        keep profiles and workouts in DIR instead of Data\ next to the exe
-//   --shot NAME FILE [W H]  draw one screen to a PNG and exit. NAME: home, home-nobike, home-profiles, form,
-//                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history; add -alex to a
-//                     workout one to ride as the sample profile (age and weight set)
+//   --shot NAME FILE [W H]  draw one screen to a PNG and exit. NAME: home, home-nobike, home-profiles, home-exit, form,
+//                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history, presets,
+//                     presets-hr, preset-hills, preset-fatburn, summary-preset; add -alex to a workout one to ride as
+//                     the sample profile (age and weight set)
 //                     (the profile ones add sample profiles to an empty data folder)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -50,11 +51,13 @@ static std::map<unsigned long long, ComPtr<IDWriteTextFormat>> g_fmts;
 static float g_alpha = 1, g_scale = 1, g_ox = 0, g_oy = 0;
 
 // ---- app state
-enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY };
+enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY, PRESETS };
 enum Btn { B_NONE, B_EXIT, B_FREE, B_SKIP, B_PAUSE, B_END, B_MINUS, B_PLUS, B_DONE, B_NEW, B_HISTORY, B_SAVE, B_CANCEL,
-           B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK,
+           B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK, B_PRESETS, B_START, B_EXIT_YES, B_EXIT_NO,
            B_PROFILE = 100,  // + 0 for Guest, + 1 + index for a profile
            B_EDIT = 200,     // + profile index
+           B_PROG = 300,     // + Program
+           B_LEN = 400,      // + index into kLengths
            B_ROW = 1000 };   // + history row
 struct Hit { D2D1_RECT_F r; int id; };
 static std::vector<Hit> g_hits;
@@ -79,6 +82,7 @@ static HBRUSH g_panelBrush;
 static wstring g_formErr;
 static int g_formErrField = -1;
 static bool g_confirm;
+static bool g_confirmExit;  // home screen's Exit asks first
 
 // history
 static std::vector<Saved> g_hist;
@@ -86,6 +90,17 @@ static std::vector<Sample> g_histSamples;
 static int g_histSel = -1;
 static float g_scroll, g_scrollMax, g_dragY, g_dragScroll;
 static bool g_dragging;
+
+// presets
+static const wchar_t* kProgName[5] = { L"Hills", L"Intervals", L"Pyramid", L"Fat burn", L"Cardio" };
+static const int kLengths[3] = { 20, 30, 45 };
+static bool g_preset;  // the current ride is a preset
+static Program g_prog = Program::Hills;
+static int g_len = 30;  // minutes
+static int g_offset;    // resistance programs: levels added; heart-rate programs: bpm added to the target
+static HrSteer g_steer;
+static int g_sentLevel;
+static ULONGLONG g_sentAt;
 
 static const Profile* cur() { return g_sel >= 0 ? &g_profiles[g_sel] : nullptr; }
 static wstring curName() { return cur() ? cur()->name : L"Guest"; }
@@ -254,6 +269,45 @@ static float barButton(int id, const wstring& s, int style = ST_GHOST) {
     return W - 27 - w - 20;
 }
 
+// A modal Cancel / yes dialog over the dimmed screen. Draw it last: it drops the screen's touch targets.
+static void dialog(const wstring& title, const wstring& body, int noId, int yesId, const wstring& yes, int yesStyle) {
+    g_hits.clear();
+    float a = g_alpha;
+    g_alpha = 0.85f;
+    fill(rc(0, 0, W, H), BG);
+    g_alpha = a;
+    D2D1_RECT_F d = rc(W / 2 - 340, 210, W / 2 + 340, 480);
+    fill(d, PANEL, 16);
+    outline(d, LINE, 16, 2);
+    text(title, rc(d.left + 40, d.top + 30, d.right - 40, d.top + 84), 34, FG, SEMI);
+    text(body, rc(d.left + 40, d.top + 90, d.right - 40, d.top + 124), 22, MUTE);
+    button(noId, rc(d.left + 40, d.bottom - 110, d.left + 320, d.bottom - 36), L"Cancel", ST_NORMAL);
+    button(yesId, rc(d.right - 320, d.bottom - 110, d.right - 40, d.bottom - 36), yes, yesStyle);
+}
+
+// ---- presets
+static wstring rideTitle() { return g_preset ? kProgName[(int)g_prog] + wstring(L" · ") + num(g_len) + L" min" : L"Free ride"; }
+static wstring signedNum(int v) { return (v > 0 ? L"+" : v < 0 ? L"−" : L"") + num(std::abs(v)); }
+// A heart-rate program's target for this age, in bpm, moved by shift.
+static void hrTarget(Program p, int age, int shift, int* lo, int* hi) {
+    double m = 220.0 - age;
+    *lo = (int)std::lround(m * hrTargetLo(p)) + shift;
+    *hi = (int)std::lround(m * (hrTargetLo(p) + 0.1)) + shift;
+}
+static wstring hrRange(int lo, int hi) { return num(lo) + L"–" + num(hi) + L" bpm"; }
+// Why a program can't start now, or empty.
+static wstring progBlocked(Program p) {
+    if (!isHrProgram(p)) return L"";
+    if (!cur() || !cur()->age) return L"Needs an age in the profile";
+    if (!heartRate()) return L"Needs a heart-rate monitor";
+    return L"";
+}
+// The resistance the running preset wants now.
+static int programWant() {
+    if (isHrProgram(g_prog)) return g_steer.level;
+    return std::clamp(programLevel(g_prog, g_wk.mainMoving, g_len) + g_offset, 1, 32);
+}
+
 // ---- screens
 static void drawHome() {
     BikeData b = bikeRead();
@@ -288,7 +342,7 @@ static void drawHome() {
     for (int i = 0; i <= 30; i++) wave.push_back({ 5 + 3.0f * i, 36 - 18 * sinf(3.14159f * i / 30 * 1.3f) + 4 * sinf(i * 0.9f) });
     std::vector<Mode> modes = {
         { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, B_FREE, { { 5, 40 }, { 95, 40 } } },
-        { L"Presets", L"Coming in a later step", false, B_NONE,
+        { L"Presets", L"Hills, intervals, heart-rate programs", true, B_PRESETS,
           { { 5, 42 }, { 20, 42 }, { 20, 30 }, { 35, 30 }, { 35, 14 }, { 50, 14 }, { 50, 30 }, { 65, 30 }, { 65, 22 }, { 80, 22 }, { 80, 42 }, { 95, 42 } } },
         { L"Routes", cur() && cur()->weight ? L"Coming in a later step" : L"Needs a profile with weight", false, B_NONE, wave },
     };
@@ -312,12 +366,17 @@ static void drawHome() {
         text(modes[i].sub, rc(r.left + 27, r.bottom - 64, r.right - 27, r.bottom - 30), 20, modes[i].enabled ? MUTE : FG);
         g_alpha = a;
     }
+    if (g_confirmExit) dialog(L"Exit EX-5 Console?", L"This closes the app and goes back to Windows.", B_EXIT_NO, B_EXIT_YES, L"Exit", ST_ACCENT);
 }
 
 static void drawRide() {
     BikeData b = bikeRead();
     bool warm = g_wk.phase == Phase::Warmup, cool = g_wk.phase == Phase::Cooldown;
-    topBar(L"Free ride", (int)g_wk.phase, W - 27, true, L"Time " + clock(g_wk.moving));  // "Time": not the wall clock
+    bool inMain = g_wk.phase == Phase::Main, hrProg = g_preset && isHrProgram(g_prog);
+    int lo = 0, hi = 0;
+    if (hrProg) hrTarget(g_prog, g_wk.age, g_offset, &lo, &hi);
+    topBar(rideTitle(), (int)g_wk.phase, W - 27, true,  // "Time": not the wall clock
+           g_preset && inMain ? clock(g_wk.mainMoving) + L" / " + clock(g_len * 60) : L"Time " + clock(g_wk.moving));
 
     const float L = 27, T = 76, Rr = W - 27, B = H - 22, gap = 14, side = 246, strip = 191;
     float cw = (Rr - L - side - 3 * gap) / 3, rh = (B - T - strip - 2 * gap) / 2;
@@ -337,11 +396,17 @@ static void drawRide() {
     fill(res, PANEL, 11);
     label(L"RESISTANCE", rc(res.left + 19, res.top + 14, res.right, res.top + 40));
     text(b.resistance ? num(b.resistance) : L"--", rc(res.left, res.top + 60, res.right, res.top + 240), 110, FG, SEMI, 1, 1);
-    text(warm || cool ? L"Held at 1" : L"of 32", rc(res.left, res.top + 240, res.right, res.top + 280), 22, warm || cool ? ACC : MUTE, MED, 1, 1);
-    bool canAdjust = g_wk.phase == Phase::Main && b.connected;
+    wstring sub = warm || cool ? L"Held at 1" : !g_preset ? L"of 32" : hrProg ? L"Set by heart rate"
+                : L"Program " + num(programLevel(g_prog, g_wk.mainMoving, g_len)) + L" · offset " + signedNum(g_offset);
+    text(sub, rc(res.left, res.top + 240, res.right, res.top + 280), 20, warm || cool ? ACC : MUTE, MED, 1, 1);
+    if (hrProg && inMain) text(L"− / + move target 5 bpm", rc(res.left, res.top + 274, res.right, res.top + 304), 17, MUTE, REG, 1, 1);
+    bool canAdjust = inMain && b.connected;
+    // Free ride: − / + change the level. Resistance programs: shift every level. Heart-rate programs: move the target.
+    bool canDown = !g_preset ? b.resistance > 1 : hrProg ? g_offset > -20 : g_offset > -10;
+    bool canUp = !g_preset ? b.resistance < 32 : hrProg ? g_offset < 20 : g_offset < 10;
     float bw = (side - 19 * 2 - 12) / 2;
-    button(B_MINUS, rc(res.left + 19, res.bottom - 110, res.left + 19 + bw, res.bottom - 19), L"−", ST_NORMAL, canAdjust && b.resistance > 1, 60);
-    button(B_PLUS, rc(res.right - 19 - bw, res.bottom - 110, res.right - 19, res.bottom - 19), L"+", ST_NORMAL, canAdjust && b.resistance < 32, 60);
+    button(B_MINUS, rc(res.left + 19, res.bottom - 110, res.left + 19 + bw, res.bottom - 19), L"−", ST_NORMAL, canAdjust && canDown, 60);
+    button(B_PLUS, rc(res.right - 19 - bw, res.bottom - 110, res.right - 19, res.bottom - 19), L"+", ST_NORMAL, canAdjust && canUp, 60);
 
     // bottom strip: warm-up / cool-down countdown, or the power chart
     D2D1_RECT_F st = rc(L, B - strip, L + 3 * cw + 2 * gap, B);
@@ -356,18 +421,49 @@ static void drawRide() {
         button(B_SKIP, rc(st.right - 280, st.top + 58, st.right - 32, st.bottom - 58), warm ? L"Skip warm-up" : L"Finish", ST_ACCENT);
     } else {
         fill(st, PANEL, 11);
-        label(L"POWER · LAST 10 MINUTES", rc(st.left + 19, st.top + 14, st.right, st.top + 40));
         D2D1_RECT_F plot = rc(st.left + 19, st.top + 48, st.right - 19, st.bottom - 16);
+        float pw = plot.right - plot.left, ph = plot.bottom - plot.top;
+        double t = g_wk.mainMoving, len = g_len * 60.0;
         const auto& sm = g_wk.samples;
-        size_t first = sm.size();
-        while (first > 0 && sm.size() - first < 600 && sm[first - 1].phase == Phase::Main) first--;
-        size_t n = sm.size() - first;
-        float top = 150;
-        for (size_t i = first; i < sm.size(); i++) top = std::max(top, sm[i].power * 1.15f);
-        std::vector<D2D1_POINT_2F> p;
-        for (size_t i = 0; i < n; i++)
-            p.push_back({ plot.right - (n - 1 - i) * (plot.right - plot.left) / 599, plot.bottom - sm[first + i].power / top * (plot.bottom - plot.top) });
-        polyline(p, ACC, 3);
+        size_t first = sm.size();  // the main part's samples are the last ones
+        while (first > 0 && sm[first - 1].phase == Phase::Main) first--;
+        if (g_preset && !hrProg) {  // the program's levels with the offset applied, done steps in amber
+            double left = nextChange(g_prog, t, g_len);
+            label((t + left >= len - 0.5 ? L"PROGRAM · ENDS IN " : L"PROGRAM · NEXT STEP IN ") + clock(std::ceil(left)),
+                  rc(st.left + 19, st.top + 14, st.right, st.top + 40));
+            int n = programSteps(g_prog, g_len), now = programStep(g_prog, t, g_len);
+            for (int i = 0; i < n; i++) {
+                float bh = std::clamp(stepLevel(g_prog, i) + g_offset, 1, 32) / 32.f * ph;
+                fill(rc(plot.left + i * pw / n + 1.5f, plot.bottom - bh, plot.left + (i + 1) * pw / n - 1.5f, plot.bottom), i <= now ? ACC : LINE, 2);
+            }
+        } else if (hrProg) {  // heart rate over the whole program against the target band
+            label(L"HEART RATE VS TARGET · " + hrRange(lo, hi), rc(st.left + 19, st.top + 14, st.right, st.top + 40));
+            auto y = [&](float bpm) { return plot.bottom - (std::clamp(bpm, 70.f, 190.f) - 70) / 120 * ph; };
+            float a = g_alpha;
+            g_alpha = 0.3f;
+            fill(rc(plot.left, y((float)hi), plot.right, y((float)lo)), kZone[g_prog == Program::FatBurn ? 2 : 3]);
+            g_alpha = a;
+            std::vector<D2D1_POINT_2F> p;
+            size_t step = std::max<size_t>(1, (sm.size() - first) / 600);
+            for (size_t i = first; i < sm.size(); i += step) {
+                if (sm[i].hr) p.push_back({ plot.left + (float)((i - first) / len) * pw, y((float)sm[i].hr) });
+                if (!sm[i].hr || i + step >= sm.size()) { polyline(p, BAD, 3); p.clear(); }
+            }
+        } else {  // free ride: the last 10 minutes of power
+            label(L"POWER · LAST 10 MINUTES", rc(st.left + 19, st.top + 14, st.right, st.top + 40));
+            first = std::max(first, sm.size() - std::min<size_t>(sm.size(), 600));
+            size_t n = sm.size() - first;
+            float top = 150;
+            for (size_t i = first; i < sm.size(); i++) top = std::max(top, sm[i].power * 1.15f);
+            std::vector<D2D1_POINT_2F> p;
+            for (size_t i = 0; i < n; i++)
+                p.push_back({ plot.right - (n - 1 - i) * pw / 599, plot.bottom - sm[first + i].power / top * ph });
+            polyline(p, ACC, 3);
+        }
+        if (g_preset) {  // marker for now
+            float mx = plot.left + (float)(std::min(t, len) / len) * pw;
+            fill(rc(mx - 2, plot.top, mx + 2, plot.bottom), FG);
+        }
         if (g_wk.paused()) {
             fill(rc(st.left + 1, st.top + 1, st.right - 1, st.bottom - 1), PANEL, 11);
             text(pauseMsg, st, 33, ACC, SEMI, 1, 1);
@@ -376,6 +472,17 @@ static void drawRide() {
     float ch = (strip - 12) / 2;
     button(B_PAUSE, rc(Rr - side, B - strip, Rr, B - strip + ch), g_wk.paused() ? L"Resume" : L"Pause", g_wk.paused() ? ST_ACCENT : ST_NORMAL);
     button(B_END, rc(Rr - side, B - ch, Rr, B), L"End", ST_GHOST);
+
+    // heart-rate program prompt, over the top of the tiles
+    if (!hrProg || !inMain || g_wk.paused() || g_steer.prompt == HrSteer::NONE) return;
+    wstring head = L"Heart rate below target", more = L"Pedal faster to reach " + hrRange(lo, hi);
+    if (g_steer.prompt == HrSteer::EASE_OFF) { head = L"Heart rate above target"; more = L"Ease off to get back to " + hrRange(lo, hi); }
+    if (g_steer.prompt == HrSteer::LOST) { head = L"Heart-rate monitor lost"; more = L"Resistance holds at " + num(g_steer.level) + L" until it's back"; }
+    D2D1_RECT_F bn = rc(L, 70, Rr, 126);
+    fill(bn, ACC, 11);
+    text(head, rc(bn.left + 24, bn.top, bn.right, bn.bottom), 26, ACC_INK, SEMI);
+    float hx = bn.left + 24 + textWidth(head, 26, SEMI) + 20;
+    text(more, rc(hx, bn.top, bn.right - 24, bn.bottom), 21, ACC_INK, MED);
 }
 
 // Time-in-zones bar with a legend under it, or the reason there isn't one.
@@ -400,8 +507,9 @@ static void zoneBar(D2D1_RECT_F r, const double secs[6], bool has) {
 
 static void drawSummary() {
     topBar(g_wk.endedInWarmup ? L"Workout ended" : L"Workout complete", -1);
-    text(L"Free ride", rc(41, 76, 400, 140), 44, FG, SEMI, 0, 1);
-    float x = 41 + textWidth(L"Free ride", 44, SEMI) + 24;
+    wstring title = rideTitle();
+    text(title, rc(41, 76, 600, 140), 44, FG, SEMI, 0, 1);
+    float x = 41 + textWidth(title, 44, SEMI) + 24;
     wstring w = curName() + L" · " + when(g_start, true);
     text(w, rc(x, 76, x + 600, 140), 23, MUTE);
     x += textWidth(w, 23, REG) + 24;
@@ -417,7 +525,8 @@ static void drawSummary() {
     tile(cell(0, 1), L"AVG CADENCE", num(g_wk.avgCadence()), L"rpm", 64);
     tile(cell(1, 1), L"AVG / MAX POWER", num(g_wk.avgPower()), L"/ " + num(g_wk.maxPower) + L" W", 64);
     tile(cell(2, 1), L"AVG / MAX HR", hr ? num(g_wk.avgHr()) : L"--", hr ? L"/ " + num(g_wk.maxHr) + L" bpm" : L"", 64);
-    tile(cell(3, 1), L"MAX SPEED", num(bikeSpeedKmh(g_wk.maxCadence), 1), L"km/h", 64);
+    if (g_preset) tile(cell(3, 1), L"ENDED", g_wk.endedEarly() ? L"Early" : L"Completed", L"", 44);
+    else tile(cell(3, 1), L"MAX SPEED", num(bikeSpeedKmh(g_wk.maxCadence), 1), L"km/h", 64);
     zoneBar(rc(41, 584, W - 41 - 584, 740), g_wk.zoneSecs, g_wk.age > 0 && hr);
     if (g_saved) button(B_VIEW, rc(W - 41 - 240 - 20 - 300, 664, W - 41 - 260, 740), L"View in history", ST_GHOST, true, 26);
     button(B_DONE, rc(W - 41 - 240, 664, W - 41, 740), L"Done", ST_ACCENT, true, 30);
@@ -445,20 +554,10 @@ static void drawForm() {
         text(err ? g_formErr : hints[i], rc(b.left, b.bottom + 6, b.right, b.bottom + 34), 18, err ? BAD : MUTE);
     }
     if (!g_confirm) return;
-    g_hits.clear();  // the dialog is modal
-    float a = g_alpha;
-    g_alpha = 0.85f;
-    fill(rc(0, 0, W, H), BG);
-    g_alpha = a;
-    D2D1_RECT_F d = rc(W / 2 - 340, 210, W / 2 + 340, 480);
-    fill(d, PANEL, 16);
-    outline(d, LINE, 16, 2);
     int n = g_profiles[g_editing].workouts;
-    text(L"Delete " + g_profiles[g_editing].name + L"?", rc(d.left + 40, d.top + 30, d.right - 40, d.top + 84), 34, FG, SEMI);
-    text(n ? L"This also deletes " + workoutCount(n) + L". It can't be undone." : wstring(L"It has no saved workouts."),
-         rc(d.left + 40, d.top + 90, d.right - 40, d.top + 124), 22, MUTE);
-    button(B_DEL_NO, rc(d.left + 40, d.bottom - 110, d.left + 320, d.bottom - 36), L"Cancel", ST_NORMAL);
-    button(B_DEL_YES, rc(d.right - 320, d.bottom - 110, d.right - 40, d.bottom - 36), L"Delete", ST_DANGER);
+    dialog(L"Delete " + g_profiles[g_editing].name + L"?",
+           n ? L"This also deletes " + workoutCount(n) + L". It can't be undone." : wstring(L"It has no saved workouts."),
+           B_DEL_NO, B_DEL_YES, L"Delete", ST_DANGER);
 }
 
 static const D2D1_RECT_F kList = { 27, 76, 540, H - 22 };
@@ -539,6 +638,78 @@ static void drawHistory() {
     legend(LINE, L"Warm-up / cool-down");
 }
 
+// Preset picker: programs on the left, the chosen one's details, length and Start on the right.
+static void drawPresets() {
+    topBar(L"Presets", -1, barButton(B_BACK, L"Back"));
+    float x = 27 + textWidth(L"Presets", 26, SEMI) + 20;
+    text(curName(), rc(x, 0, x + 300, 60), 21, MUTE);
+    int age = cur() ? cur()->age : 0, lo = 0, hi = 0;
+    for (int i = 0; i < 5; i++) {
+        Program p = (Program)i;
+        wstring why = progBlocked(p), sub = why;
+        if (sub.empty()) {
+            const wchar_t* subs[3] = { L"Repeating 10-minute climbs", L"2 min easy · 1 min hard", L"Up to 20 and back" };
+            if (isHrProgram(p)) hrTarget(p, age, 0, &lo, &hi);
+            sub = isHrProgram(p) ? (p == Program::FatBurn ? L"Zone 2 · " : L"Zone 3 · ") + hrRange(lo, hi) : subs[i];
+        }
+        D2D1_RECT_F r = rc(27, 76 + i * 122.f, 540, 76 + i * 122.f + 112);
+        float a = g_alpha;
+        if (!why.empty()) g_alpha = 0.45f;
+        fill(r, PANEL, 11);
+        hit(B_PROG + i, r, 11);
+        if (p == g_prog) outline(r, ACC, 11, 2.5f);
+        text(kProgName[i], rc(r.left + 22, r.top + 14, r.right - 150, r.top + 56), 28, FG, SEMI);
+        badge(isHrProgram(p) ? L"Heart rate" : L"Resistance", r.right - 22 - textWidth(isHrProgram(p) ? L"Heart rate" : L"Resistance", 19, SEMI) - 28,
+              r.top + 18, LINE, MUTE);
+        text(sub, rc(r.left + 22, r.top + 60, r.right - 22, r.top + 96), 21, MUTE);
+        g_alpha = a;
+    }
+
+    D2D1_RECT_F pn = rc(560, 76, W - 27, H - 22);
+    fill(pn, PANEL, 11);
+    bool hrp = isHrProgram(g_prog);
+    if (hrp) hrTarget(g_prog, age, 0, &lo, &hi);
+    const wchar_t* line1[5] = { L"Climbs from level 6 to 16 and back, one step per minute.", L"2 minutes easy at level 6, then 1 minute hard at 18, repeated.",
+                                L"Equal steps from level 6 up to 20 by 2, then back down.", L"Raises or lowers resistance every 30 s to hold your heart rate",
+                                L"Raises or lowers resistance every 30 s to hold your heart rate" };
+    text(kProgName[(int)g_prog], rc(pn.left + 28, pn.top + 18, pn.right - 28, pn.top + 66), 34, FG, SEMI);
+    text(line1[(int)g_prog], rc(pn.left + 28, pn.top + 72, pn.right - 28, pn.top + 102), 21, MUTE);
+    text(hrp ? (age ? L"in " + hrRange(lo, hi) + L". − / + during the ride move the target by 5 bpm." : wstring(L"in the target zone for your age."))
+             : wstring(L"Use − / + during the ride to shift every level."),
+         rc(pn.left + 28, pn.top + 102, pn.right - 28, pn.top + 132), 21, MUTE);
+
+    D2D1_RECT_F c = rc(pn.left + 28, pn.top + 170, pn.right - 28, pn.top + 440);
+    float cw = c.right - c.left, ch = c.bottom - c.top;
+    if (!hrp) {  // the levels over the chosen length
+        int n = programSteps(g_prog, g_len);
+        for (int i = 0; i < n; i++) {
+            float bh = stepLevel(g_prog, i) / 32.f * ch;
+            fill(rc(c.left + i * cw / n + 1.5f, c.bottom - bh, c.left + (i + 1) * cw / n - 1.5f, c.bottom), ACC, 2);
+        }
+    } else if (age) {  // the target band on a 70-190 bpm scale
+        auto y = [&](float bpm) { return c.bottom - (bpm - 70) / 120 * ch; };
+        float a = g_alpha;
+        g_alpha = 0.3f;
+        fill(rc(c.left, y((float)hi), c.right, y((float)lo)), kZone[g_prog == Program::FatBurn ? 2 : 3], 6);
+        g_alpha = a;
+        text(L"Target " + hrRange(lo, hi), rc(c.left, y((float)hi), c.right, y((float)lo)), 24, FG, SEMI, 1, 1);
+    }
+    fill(rc(c.left, c.bottom, c.right, c.bottom + 1.5f), LINE);
+
+    label(L"LENGTH", rc(pn.left + 28, pn.bottom - 132, pn.right, pn.bottom - 106));
+    for (int i = 0; i < 3; i++) {
+        D2D1_RECT_F r = rc(pn.left + 28 + i * 152.f, pn.bottom - 100, pn.left + 28 + i * 152.f + 140, pn.bottom - 28);
+        button(B_LEN + i, r, num(kLengths[i]) + L" min", ST_NORMAL, true, 24);
+        if (kLengths[i] == g_len) outline(r, ACC, 11, 2.5f);
+    }
+    BikeData b = bikeRead();
+    wstring why = progBlocked(g_prog);
+    if (why.empty() && !b.connected) why = L"Waiting for the bike…";
+    D2D1_RECT_F go = rc(pn.right - 28 - 240, pn.bottom - 100, pn.right - 28, pn.bottom - 28);
+    button(B_START, go, L"Start", ST_ACCENT, why.empty(), 30);
+    if (!why.empty()) text(why, rc(go.left - 400, go.top - 40, go.right, go.top - 8), 20, FG, REG, 2);
+}
+
 // Sets the design-space-to-window scaling; non-16:9 screens get plain bars.
 static void layout(float w, float h) {
     // shortcut: non-16:9 screens get plain bars at the sides or top; add a second layout if a 4:3 screen ever matters
@@ -559,6 +730,7 @@ static void draw(float w, float h) {
     case SUMMARY: drawSummary(); break;
     case FORM: drawForm(); break;
     case HISTORY: drawHistory(); break;
+    case PRESETS: drawPresets(); break;
     }
 }
 
@@ -669,20 +841,36 @@ static void openHistory() {
 // ---- workout control
 static void keepAwake(bool on) { SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0)); }
 
-static void startWorkout() {
+static void startWorkout(bool preset) {
     g_wk = Workout();
     if (cur()) { g_wk.age = cur()->age; g_wk.weightKg = cur()->weight; }
+    g_preset = preset;
+    g_wk.mainLength = preset ? g_len * 60 : 0;
+    g_offset = 0;
+    g_steer = HrSteer();
+    g_sentLevel = 0;
     GetLocalTime(&g_start);
     bikeSetResistance(1);
     g_screen = RIDE;
     keepAwake(true);
+}
+// Sends the preset's level when it changes, and again every 3 s while the bike reports a different one (it
+// reconnected, or someone pressed the bike's own buttons): during a preset the program is in charge.
+static void steerBike(int want, const BikeData& b) {
+    ULONGLONG now = GetTickCount64();
+    if (want != g_sentLevel || (b.connected && b.resistance && b.resistance != want && now > g_sentAt + 3000)) {
+        bikeSetResistance(want);
+        g_sentLevel = want;
+        g_sentAt = now;
+    }
 }
 static void finishWorkout() {
     g_saved = false;
     if (g_wk.endedInWarmup) g_saveNote = L"Not saved · ended during warm-up";
     else if (!cur()) g_saveNote = L"Not saved · Guest workouts aren't saved";
     else if (!g_wk.worthSaving()) g_saveNote = L"Not saved · main part under " + clock(Workout::kMinMainToSave);
-    else if (!saveWorkout(cur()->name, g_start, L"Free ride", g_wk)) g_saveNote = L"Not saved · couldn't write to the Data folder";
+    else if (!saveWorkout(cur()->name, g_start, g_preset ? L"Preset" : L"Free ride", g_preset ? kProgName[(int)g_prog] : L"", g_wk))
+        g_saveNote = L"Not saved · couldn't write to the Data folder";
     else { g_saved = true; g_saveNote = L"Saved"; reloadProfiles(cur()->name); }
     g_screen = SUMMARY;
     keepAwake(false);
@@ -693,13 +881,18 @@ static void afterPhaseChange(Phase before) {
 }
 static void onButton(int id) {
     if (id >= B_ROW) { selectRow(id - B_ROW); return; }
+    if (id >= B_LEN) { g_len = kLengths[id - B_LEN]; return; }
+    if (id >= B_PROG) { g_prog = (Program)(id - B_PROG); return; }
     if (id >= B_EDIT) { openForm(id - B_EDIT); return; }
     if (id >= B_PROFILE) { g_sel = id - B_PROFILE - 1; return; }
     Phase before = g_wk.phase;
     BikeData b = bikeRead();
     switch (id) {
-    case B_EXIT: PostQuitMessage(0); return;
-    case B_FREE: startWorkout(); return;
+    case B_EXIT: case B_EXIT_NO: g_confirmExit = id == B_EXIT; return;
+    case B_EXIT_YES: PostQuitMessage(0); return;
+    case B_FREE: startWorkout(false); return;
+    case B_PRESETS: g_screen = PRESETS; return;
+    case B_START: startWorkout(true); return;
     case B_NEW: openForm(-1); return;
     case B_HISTORY: case B_VIEW: openHistory(); return;
     case B_BACK: case B_DONE: g_screen = HOME; return;
@@ -710,16 +903,30 @@ static void onButton(int id) {
     case B_SKIP: g_wk.skip(); break;
     case B_PAUSE: g_wk.togglePause(); break;
     case B_END: g_wk.end(); break;
-    case B_MINUS: bikeSetResistance(b.resistance - 1); break;
-    case B_PLUS: bikeSetResistance(b.resistance + 1); break;
+    case B_MINUS: case B_PLUS: {
+        int dir = id == B_PLUS ? 1 : -1;
+        if (!g_preset) bikeSetResistance(b.resistance + dir);
+        else if (isHrProgram(g_prog)) g_offset = std::clamp(g_offset + 5 * dir, -20, 20);
+        else g_offset = std::clamp(g_offset + dir, -10, 10);
+        break;
+    }
     }
     afterPhaseChange(before);
 }
 static void tick(double dt) {
     if (g_screen != RIDE) return;
     BikeData b = bikeRead();
+    int hr = heartRate();
     Phase before = g_wk.phase;
-    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance, heartRate());
+    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance, hr);
+    if (g_preset && g_wk.phase == Phase::Main) {
+        if (isHrProgram(g_prog) && !g_wk.paused()) {
+            int lo, hi;
+            hrTarget(g_prog, g_wk.age, g_offset, &lo, &hi);
+            g_steer.tick(dt, hr, lo, hi, b.cadence);
+        }
+        steerBike(programWant(), b);
+    }
     afterPhaseChange(before);
 }
 
@@ -827,7 +1034,7 @@ static int shot(wstring name, const wchar_t* file, UINT w, UINT h) {
                 g_wk.end();
                 ride(60, false);
                 SYSTEMTIME t = { 2026, 11, 0, (WORD)(17 + d * 2), (WORD)(7 + d % 2 * 11), (WORD)(10 + d * 7), 0, 0 };
-                saveWorkout(L"Alex", t, L"Free ride", g_wk);
+                saveWorkout(L"Alex", t, L"Free ride", L"", g_wk);
             }
         }
         reloadProfiles(L"Alex");
@@ -837,13 +1044,25 @@ static int shot(wstring name, const wchar_t* file, UINT w, UINT h) {
         g_confirm = name == L"form-confirm";
     } else if (name == L"history") {
         openHistory();
+    } else if (name == L"home-exit") {
+        g_confirmExit = true;
+    } else if (name == L"presets" || name == L"presets-hr") {
+        if (name == L"presets-hr") g_prog = Program::FatBurn;
+        g_screen = PRESETS;
     } else if (name != L"home" && name != L"home-nobike" && name != L"home-profiles") {
-        startWorkout();
+        bool preset = name.find(L"preset") != wstring::npos;  // preset-hills, preset-fatburn, summary-preset
+        if (name.find(L"fatburn") != wstring::npos) g_prog = Program::FatBurn;
+        startWorkout(preset);
         if (name == L"warmup") ride(22, false);
         else {
             ride(60, false);
             ride(761, true);
             bikeSetResistance(14);
+            if (preset) {
+                g_offset = isHrProgram(g_prog) ? 0 : 2;
+                g_steer.level = 17;
+                g_steer.prompt = HrSteer::PEDAL_FASTER;
+            }
             if (name == L"paused") { bikeSimTogglePedal(); g_wk.tick(4, 0, 0); }
             if (name == L"cooldown") { g_wk.end(); ride(15, false); bikeSetResistance(1); }
             if (name.compare(0, 7, L"summary") == 0) {
