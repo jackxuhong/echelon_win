@@ -13,6 +13,7 @@ A workout console for the Echelon Connect EX-5 bike, running on an old Windows 8
 - `bump.cmd patch|minor|major`: raises `VERSION`, commits and tags it (`v1.2.3`); then `git push --follow-tags`
 - `package.cmd`: builds and makes `dist\EchelonConsole-<version>.zip` with `installer\install.cmd` and `uninstall.cmd`
 - `.github/workflows/build.yml`: builds and self-checks every pull request; on a `v*` tag, publishes the zip as a GitHub Release
+- `.github/workflows/release.yml`: run from the Actions tab to cut a release (bump, tag, build, publish)
 
 ## Releasing and installing
 
