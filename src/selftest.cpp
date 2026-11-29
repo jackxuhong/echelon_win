@@ -1,6 +1,7 @@
 // Self-checks for workout.h and store.cpp. build.cmd runs this after every build.
 #include "workout.h"
 #include "bike.h"
+#include "route.h"
 #include "store.h"
 #include <stdio.h>
 #include <filesystem>
@@ -51,6 +52,31 @@ int main() {
         CHECK(s.level == before && s.prompt == HrSteer::LOST);
         for (int i = 0; i < 4 * 60 * 15; i++) s.tick(0.25, 150, 109, 127, 80);
         CHECK(s.level == 1 && s.prompt == HrSteer::EASE_OFF);
+    }
+    {   // GPX: name with an entity, either quote style, attributes on a new line; 0.001 deg of latitude = 111.195 m
+        const char* gpx = "<?xml version=\"1.0\"?><gpx><metadata><name>Hill &amp; Dale</name></metadata><trk><trkseg>"
+                          "<trkpt lat=\"0\" lon=\"0\"><ele>100</ele></trkpt>"
+                          "<trkpt lat='0.001' lon='0'><ele>105</ele></trkpt>"
+                          "<trkpt\n lat=\"0.002\" lon=\"0\"><ele>103</ele></trkpt></trkseg></trk></gpx>";
+        Route r;
+        CHECK(parseGpx(gpx, r) && r.hasEle && r.name == L"Hill & Dale" && r.dist.size() == 3);
+        CHECK(std::fabs(r.length() - 222.39) < 0.05 && approx(r.gain, 5));
+        CHECK(std::fabs(r.eleAt(r.dist[1] / 2) - 102.5) < 1e-6 && approx(r.eleAt(-5), 100) && approx(r.eleAt(1e6), 103));
+        CHECK(std::fabs(r.gradeAt(0) - 5 / r.dist[1]) < 1e-6);  // over the next 50 m
+        CHECK(r.gradeAt(r.length()) == 0);
+        Route n;  // a point without elevation: listed, but greyed out
+        CHECK(parseGpx("<trkpt lat=\"0\" lon=\"0\"/><rtept lat=\"0.001\" lon=\"0\"><ele>5</ele></rtept>", n) && !n.hasEle);
+        CHECK(!parseGpx("<trkpt lat=\"0\" lon=\"0\"><ele>1</ele></trkpt>", n));  // one point is not a route
+        // Resistance for a 75 kg rider at 80 rpm (30 km/h): flat 174 W -> 18; 3% 382 W -> 25; downhill and standing still -> 1
+        CHECK(routeLevel(0, 80, 75) == 18 && routeLevel(0.03, 80, 75) == 25 && routeLevel(0.2, 80, 75) == 32);
+        CHECK(routeLevel(-0.05, 80, 75) == 1 && routeLevel(0.05, 0, 75) == 1);
+        Workout w;  // the main part ends at the route's end: 99 m at 8.33 m/s
+        w.routeLength = 99;
+        w.skip();
+        run(w, 11.75, 80, 100);
+        CHECK(w.phase == Phase::Main && w.endedEarly());
+        run(w, 0.25, 80, 100);
+        CHECK(w.phase == Phase::Cooldown && !w.endedEarly());
     }
     {   // a preset's main part ends by itself at its length
         Workout w;
@@ -220,7 +246,22 @@ int main() {
         auto smp = loadSamples(list[0].file);
         CHECK(smp.size() == 420 && smp[0].phase == Phase::Warmup && smp[60].phase == Phase::Main && smp[419].phase == Phase::Cooldown);
         CHECK(approx(smp[100].power, 150) && smp[100].cadence == 90 && smp[100].hr == 140);
-        CHECK(loadSamples(list[1].file)[0].hr == 0);
+        CHECK(loadSamples(list[1].file)[0].hr == 0 && !loadSamples(list[1].file)[0].hasEle);
+
+        Profile sam;  // a route workout keeps its name, elevation and grade
+        sam.name = L"Sam";
+        CHECK(saveProfile(sam, L""));
+        Workout rw;
+        rw.routeLength = 5000;
+        rw.skip();
+        run(rw, 120, 80, 100);
+        for (auto& x : rw.samples) { x.hasEle = true; x.ele = 190.5f; x.grade = 0.032f; }
+        CHECK(saveWorkout(L"Sam", s, L"Route", L"Hill, Dale", rw));
+        auto rl = listWorkouts(L"Sam");
+        CHECK(rl.size() == 1 && rl[0].mode == L"Hill, Dale");
+        auto rs = loadSamples(rl[0].file);
+        CHECK(rs.size() == 120 && rs[5].hasEle && approx(rs[5].ele, 190.5) && std::fabs(rs[5].grade - 0.032) < 1e-6);
+        CHECK(deleteProfile(L"Sam"));
 
         p.name = L"Alexandra";  // rename keeps the workouts
         CHECK(saveProfile(p, L"Alex"));

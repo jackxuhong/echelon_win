@@ -11,6 +11,7 @@ A workout console for the Echelon Connect EX-5 bike, running on an old Windows 8
 
 Run `build\echelon_console.exe` on the tablet. `--sim` fakes a pedalling bike (space toggles pedalling), `--window` runs windowed.
 Profiles and workouts are kept in a `Data` folder next to the exe (one folder per profile, one CSV per workout), so put the exe
-somewhere writable, not in Program Files.
+somewhere writable, not in Program Files. For route rides, copy GPX files with elevation into a `Routes` folder next to the exe
+(the app creates it the first time Routes is opened).
 
 The bike must be paired first in PC settings → Bluetooth (Windows 8.1 apps can't pair devices).

@@ -117,7 +117,8 @@ bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mod
     FILE* f = _wfopen((g_root / profile / name).c_str(), L"wx, ccs=UTF-8");  // x: never overwrite an existing workout
     if (!f) return false;
     fwprintf(f, L"start,%04d-%02d-%02d %02d:%02d:%02d\nmode,%ls\n", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond, mode);
-    if (*program) fwprintf(f, L"program,%ls\nlength_min,%.0f\n", program, w.mainLength / 60);
+    if (*program && w.routeLength > 0) fwprintf(f, L"route,%ls\nroute_km,%.2f\n", program, w.routeLength / 1000);
+    else if (*program) fwprintf(f, L"program,%ls\nlength_min,%.0f\n", program, w.mainLength / 60);
     fwprintf(f, L"total_s,%.0f\nmoving_s,%.0f\ndistance_km,%.3f\navg_speed_kmh,%.1f\nmax_speed_kmh,%.1f\n", w.elapsed, w.moving,
              w.distanceM / 1000, w.avgSpeedKmh(), bikeSpeedKmh(w.maxCadence));
     fwprintf(f, L"avg_power_w,%.0f\nmax_power_w,%.0f\navg_cadence_rpm,%.0f\n", w.avgPower(), w.maxPower, w.avgCadence());
@@ -129,11 +130,13 @@ bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mod
     fwprintf(f, L"below_zones_s,%ls\n", opt(zones, w.zoneSecs[0]).c_str());
     for (int z = 1; z <= 5; z++) fwprintf(f, L"zone%d_s,%ls\n", z, opt(zones, w.zoneSecs[z]).c_str());
     fwprintf(f, L"ended,%ls\n\n", w.endedEarly() ? L"early" : L"completed");
-    fwprintf(f, L"time_s,phase,cadence_rpm,speed_kmh,power_w,resistance,heart_rate_bpm,distance_km\n");
+    fwprintf(f, L"time_s,phase,cadence_rpm,speed_kmh,power_w,resistance,heart_rate_bpm,distance_km,elevation_m,grade_pct\n");
     for (size_t i = 0; i < w.samples.size(); i++) {
         const Sample& x = w.samples[i];
-        fwprintf(f, L"%zu,%ls,%.0f,%.1f,%.0f,%d,%ls,%.3f\n", i, phaseName(x.phase), x.cadence, bikeSpeedKmh(x.cadence), x.power,
+        fwprintf(f, L"%zu,%ls,%.0f,%.1f,%.0f,%d,%ls,%.3f,", i, phaseName(x.phase), x.cadence, bikeSpeedKmh(x.cadence), x.power,
                  x.resistance, opt(x.hr > 0, x.hr).c_str(), x.distanceM / 1000);
+        if (x.hasEle) fwprintf(f, L"%.1f,%.1f\n", x.ele, x.grade * 100);
+        else fwprintf(f, L",\n");
     }
     return fclose(f) == 0;
 }
@@ -149,7 +152,7 @@ std::vector<Saved> listWorkouts(const wstring& profile) {
         fclose(f);
         Saved v;
         v.file = e.path().wstring();
-        v.mode = k[L"program"].empty() ? k[L"mode"] : k[L"program"] + L" · " + k[L"length_min"] + L" min";
+        v.mode = !k[L"program"].empty() ? k[L"program"] + L" · " + k[L"length_min"] + L" min" : !k[L"route"].empty() ? k[L"route"] : k[L"mode"];
         if (k[L"mode"].empty() || swscanf(k[L"start"].c_str(), L"%hu-%hu-%hu %hu:%hu:%hu", &v.start.wYear, &v.start.wMonth, &v.start.wDay,
                                       &v.start.wHour, &v.start.wMinute, &v.start.wSecond) != 6)
             continue;  // not one of ours
@@ -186,8 +189,14 @@ std::vector<Sample> loadSamples(const wstring& file) {
         auto c = split(s, L',');
         if (c.size() < 8) continue;
         Phase p = c[1] == L"warmup" ? Phase::Warmup : c[1] == L"main" ? Phase::Main : Phase::Cooldown;
-        out.push_back({ (float)_wtof(c[2].c_str()), (float)_wtof(c[4].c_str()), (float)(_wtof(c[7].c_str()) * 1000), p, _wtoi(c[5].c_str()),
-                        _wtoi(c[6].c_str()) });
+        Sample x = { (float)_wtof(c[2].c_str()), (float)_wtof(c[4].c_str()), (float)(_wtof(c[7].c_str()) * 1000), p, _wtoi(c[5].c_str()),
+                     _wtoi(c[6].c_str()) };
+        if (c.size() >= 10 && !c[8].empty()) {  // routes; files from before step 5 have 8 columns
+            x.hasEle = true;
+            x.ele = (float)_wtof(c[8].c_str());
+            x.grade = (float)_wtof(c[9].c_str()) / 100;
+        }
+        out.push_back(x);
     }
     fclose(f);
     return out;

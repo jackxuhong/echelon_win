@@ -5,7 +5,8 @@
 //   --data DIR        keep profiles and workouts in DIR instead of Data\ next to the exe
 //   --shot NAME FILE [W H]  draw one screen to a PNG and exit. NAME: home, home-nobike, home-profiles, home-exit, form,
 //                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history, presets,
-//                     presets-hr, preset-hills, preset-fatburn, summary-preset; add -alex to a workout one to ride as
+//                     presets-hr, preset-hills, preset-fatburn, summary-preset, routes, route, summary-route (these use
+//                     the GPX files in Routes\); add -alex to a workout one to ride as
 //                     the sample profile (age and weight set)
 //                     (the profile ones add sample profiles to an empty data folder)
 #define WIN32_LEAN_AND_MEAN
@@ -16,10 +17,12 @@
 #include <dwrite.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
 #include "bike.h"
+#include "route.h"
 #include "store.h"
 #include "workout.h"
 #pragma comment(lib, "user32.lib")
@@ -52,14 +55,15 @@ static std::map<unsigned long long, ComPtr<IDWriteTextFormat>> g_fmts;
 static float g_alpha = 1, g_scale = 1, g_ox = 0, g_oy = 0;
 
 // ---- app state
-enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY, PRESETS };
+enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY, PRESETS, ROUTES };
 enum Btn { B_NONE, B_EXIT, B_FREE, B_SKIP, B_PAUSE, B_END, B_MINUS, B_PLUS, B_DONE, B_NEW, B_HISTORY, B_SAVE, B_CANCEL,
-           B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK, B_PRESETS, B_START, B_EXIT_YES, B_EXIT_NO,
+           B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK, B_PRESETS, B_START, B_EXIT_YES, B_EXIT_NO, B_ROUTES, B_RIDE_ROUTE,
            B_PROFILE = 100,  // + 0 for Guest, + 1 + index for a profile
            B_EDIT = 200,     // + profile index
            B_PROG = 300,     // + Program
            B_LEN = 400,      // + index into kLengths
-           B_ROW = 1000 };   // + history row
+           B_ROW = 1000,     // + history row
+           B_RROW = 2000 };  // + route row
 struct Hit { D2D1_RECT_F r; int id; };
 static std::vector<Hit> g_hits;
 static int g_pressed = B_NONE;
@@ -102,6 +106,15 @@ static int g_offset;    // resistance programs: levels added; heart-rate program
 static HrSteer g_steer;
 static int g_sentLevel;
 static ULONGLONG g_sentAt;
+
+// routes
+static wstring g_routesDir;  // Routes\ next to the exe
+static std::vector<Route> g_routes;
+static int g_routeSel;
+static bool g_route;  // the current ride is a route
+static Route g_rt;    // the route being ridden
+static int g_routeBase;  // level the road asks for, before the offset; changes at most every 5 s
+static ULONGLONG g_routeAt;
 
 static const Profile* cur() { return g_sel >= 0 ? &g_profiles[g_sel] : nullptr; }
 static wstring curName() { return cur() ? cur()->name : L"Guest"; }
@@ -286,7 +299,23 @@ static void dialog(const wstring& title, const wstring& body, int noId, int yesI
 }
 
 // ---- presets
-static wstring rideTitle() { return g_preset ? kProgName[(int)g_prog] + wstring(L" · ") + num(g_len) + L" min" : L"Free ride"; }
+static wstring km(double m) { return num(m / 1000, 1) + L" km"; }
+static wstring rideTitle() {
+    return g_route ? g_rt.name + L" · " + km(g_rt.length()) : g_preset ? kProgName[(int)g_prog] + wstring(L" · ") + num(g_len) + L" min" : L"Free ride";
+}
+// A route's elevation as columns, the part before `done` metres in amber. Flat routes get at least 20 m of height so
+// they don't look mountainous.
+static void elevation(const Route& r, D2D1_RECT_F c, double done) {
+    double lo = *std::min_element(r.ele.begin(), r.ele.end()), hi = *std::max_element(r.ele.begin(), r.ele.end());
+    double top = lo + std::max(hi - lo, 20.0), base = lo - (top - lo) * 0.15;
+    int n = std::max(1, (int)((c.right - c.left) / 5));
+    float cw = (c.right - c.left) / n;
+    for (int i = 0; i < n; i++) {
+        double d = (i + 0.5) / n * r.length();
+        float h = (float)((r.eleAt(d) - base) / (top - base)) * (c.bottom - c.top);
+        fill(rc(c.left + i * cw + 0.5f, c.bottom - h, c.left + (i + 1) * cw - 0.5f, c.bottom), d <= done ? ACC : LINE);
+    }
+}
 static wstring signedNum(int v) { return (v > 0 ? L"+" : v < 0 ? L"−" : L"") + num(std::abs(v)); }
 // A heart-rate program's target for this age, in bpm, moved by shift.
 static void hrTarget(Program p, int age, int shift, int* lo, int* hi) {
@@ -344,7 +373,7 @@ static void drawHome() {
         { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, B_FREE, { { 5, 40 }, { 95, 40 } } },
         { L"Presets", L"Programs of 20 to 45 min", true, B_PRESETS,
           { { 5, 42 }, { 20, 42 }, { 20, 30 }, { 35, 30 }, { 35, 14 }, { 50, 14 }, { 50, 30 }, { 65, 30 }, { 65, 22 }, { 80, 22 }, { 80, 42 }, { 95, 42 } } },
-        { L"Routes", cur() && cur()->weight ? L"Coming in a later step" : L"Needs a profile with weight", false, B_NONE, wave },
+        { L"Routes", cur() && cur()->weight ? L"Ride a GPX route" : L"Needs a profile with weight", cur() && cur()->weight, B_ROUTES, wave },
     };
     if (cur()) modes.push_back({ L"History", workoutCount(cur()->workouts), true, B_HISTORY, {} });
     float mgap = 19, w = (W - 82 - (modes.size() - 1) * mgap) / modes.size();
@@ -383,27 +412,35 @@ static void drawRide() {
     auto cell = [&](int c, int r) { return rc(L + c * (cw + gap), T + r * (rh + gap), L + c * (cw + gap) + cw, T + r * (rh + gap) + rh); };
     tile(cell(0, 0), L"POWER", num(bikePower(b.cadence, b.resistance)), L"W");
     tile(cell(1, 0), L"CADENCE", num(b.cadence), L"rpm");
-    tile(cell(2, 0), L"SPEED", num(bikeSpeedKmh(b.cadence), 1), L"km/h");
+    double pos = std::min(g_wk.mainDistM, g_rt.length());  // routes: where we are
+    if (g_route) tile(cell(2, 0), L"GRADE", num(g_rt.gradeAt(pos) * 100, 1), L"%");
+    else tile(cell(2, 0), L"SPEED", num(bikeSpeedKmh(b.cadence), 1), L"km/h");
     int hr = heartRate(), z = hrZone(hr, g_wk.age);
     tile(cell(0, 1), L"HEART RATE", hr ? num(hr) : L"--", hr ? L"bpm" : L"", 87,
          !hr ? L"No monitor" : !g_wk.age ? L"Add age for zones" : z ? L"Zone " + num(z) : L"Below zones", z ? kZone[z] : 0);
-    tile(cell(1, 1), L"DISTANCE", num(g_wk.distanceM / 1000, 2), L"km");
-    bool kg = g_wk.weightKg > 0;
-    tile(cell(2, 1), L"CALORIES", kg ? num(g_wk.kcal) : L"--", kg ? L"kcal" : L"", 87, kg ? L"" : L"Needs a weight");
+    if (g_route) {  // grade and elevation take the place of speed and calories, as in the mockup
+        tile(cell(1, 1), L"DISTANCE LEFT", num((g_rt.length() - pos) / 1000, 2), L"km");
+        tile(cell(2, 1), L"ELEVATION", num(g_rt.eleAt(pos)), L"m");
+    } else {
+        tile(cell(1, 1), L"DISTANCE", num(g_wk.distanceM / 1000, 2), L"km");
+        bool kg = g_wk.weightKg > 0;
+        tile(cell(2, 1), L"CALORIES", kg ? num(g_wk.kcal) : L"--", kg ? L"kcal" : L"", 87, kg ? L"" : L"Needs a weight");
+    }
 
     // resistance column
     D2D1_RECT_F res = rc(Rr - side, T, Rr, T + 2 * rh + gap);
     fill(res, PANEL, 11);
     label(L"RESISTANCE", rc(res.left + 19, res.top + 14, res.right, res.top + 40));
     text(b.resistance ? num(b.resistance) : L"--", rc(res.left, res.top + 60, res.right, res.top + 240), 110, FG, SEMI, 1, 1);
-    wstring sub = warm || cool ? L"Held at 1" : !g_preset ? L"of 32" : hrProg ? L"Set by heart rate"
-                : L"Program " + num(programLevel(g_prog, g_wk.mainMoving, g_len)) + L" · offset " + signedNum(g_offset);
+    wstring sub = warm || cool ? L"Held at 1" : g_route ? L"From terrain · offset " + signedNum(g_offset) : !g_preset ? L"of 32"
+                : hrProg ? L"Set by heart rate" : L"Program " + num(programLevel(g_prog, g_wk.mainMoving, g_len)) + L" · offset " + signedNum(g_offset);
     text(sub, rc(res.left, res.top + 240, res.right, res.top + 280), 20, warm || cool ? ACC : MUTE, MED, 1, 1);
     if (hrProg && inMain) text(L"− / + move target 5 bpm", rc(res.left, res.top + 274, res.right, res.top + 304), 17, MUTE, REG, 1, 1);
     bool canAdjust = inMain && b.connected;
-    // Free ride: − / + change the level. Resistance programs: shift every level. Heart-rate programs: move the target.
-    bool canDown = !g_preset ? b.resistance > 1 : hrProg ? g_offset > -20 : g_offset > -10;
-    bool canUp = !g_preset ? b.resistance < 32 : hrProg ? g_offset < 20 : g_offset < 10;
+    // Free ride: − / + change the level. Resistance programs and routes: shift every level. Heart-rate programs: move the target.
+    bool freeRide = !g_preset && !g_route;
+    bool canDown = freeRide ? b.resistance > 1 : hrProg ? g_offset > -20 : g_offset > -10;
+    bool canUp = freeRide ? b.resistance < 32 : hrProg ? g_offset < 20 : g_offset < 10;
     float bw = (side - 19 * 2 - 12) / 2;
     button(B_MINUS, rc(res.left + 19, res.bottom - 110, res.left + 19 + bw, res.bottom - 19), L"−", ST_NORMAL, canAdjust && canDown, 60);
     button(B_PLUS, rc(res.right - 19 - bw, res.bottom - 110, res.right - 19, res.bottom - 19), L"+", ST_NORMAL, canAdjust && canUp, 60);
@@ -427,7 +464,13 @@ static void drawRide() {
         const auto& sm = g_wk.samples;
         size_t first = sm.size();  // the main part's samples are the last ones
         while (first > 0 && sm[first - 1].phase == Phase::Main) first--;
-        if (g_preset && !hrProg) {  // the program's levels with the offset applied, done steps in amber
+        if (g_route) {  // the whole route, ridden part in amber, a marker for now
+            label(L"ELEVATION · " + num(pos / 1000, 1) + L" of " + km(g_rt.length()) + L" · +" + num(g_rt.gain) + L" m total",
+                  rc(st.left + 19, st.top + 14, st.right, st.top + 40));
+            elevation(g_rt, plot, pos);
+            float mx = plot.left + (float)(pos / g_rt.length()) * pw;
+            fill(rc(mx - 2, plot.top, mx + 2, plot.bottom), FG);
+        } else if (g_preset && !hrProg) {  // the program's levels with the offset applied, done steps in amber
             double left = nextChange(g_prog, t, g_len);
             label((t + left >= len - 0.5 ? L"PROGRAM · ENDS IN " : L"PROGRAM · NEXT STEP IN ") + clock(std::ceil(left)),
                   rc(st.left + 19, st.top + 14, st.right, st.top + 40));
@@ -525,7 +568,7 @@ static void drawSummary() {
     tile(cell(0, 1), L"AVG CADENCE", num(g_wk.avgCadence()), L"rpm", 64);
     tile(cell(1, 1), L"AVG / MAX POWER", num(g_wk.avgPower()), L"/ " + num(g_wk.maxPower) + L" W", 64);
     tile(cell(2, 1), L"AVG / MAX HR", hr ? num(g_wk.avgHr()) : L"--", hr ? L"/ " + num(g_wk.maxHr) + L" bpm" : L"", 64);
-    if (g_preset) tile(cell(3, 1), L"ENDED", g_wk.endedEarly() ? L"Early" : L"Completed", L"", 44);
+    if (g_preset || g_route) tile(cell(3, 1), L"ENDED", g_wk.endedEarly() ? L"Early" : L"Completed", L"", 44);
     else tile(cell(3, 1), L"MAX SPEED", num(bikeSpeedKmh(g_wk.maxCadence), 1), L"km/h", 64);
     zoneBar(rc(41, 588, W - 41 - 584, 740), g_wk.zoneSecs, g_wk.age > 0 && hr);
     if (g_saved) button(B_VIEW, rc(W - 41 - 240 - 20 - 300, 664, W - 41 - 260, 740), L"View in history", ST_GHOST, true, 26);
@@ -612,6 +655,15 @@ static void drawHistory() {
                 if (sm[a].phase != Phase::Main) fill(rc(px(a), c.top, px(i), c.bottom), LINE);
                 a = i;
             }
+        if (std::any_of(sm.begin(), sm.end(), [](const Sample& v) { return v.hasEle; })) {  // routes: elevation behind, own scale
+            float lo = 1e9f, hi = -1e9f;
+            for (auto& v : sm) if (v.hasEle) { lo = std::min(lo, v.ele); hi = std::max(hi, v.ele); }
+            float span = std::max(hi - lo, 20.f);
+            std::vector<D2D1_POINT_2F> e;
+            for (size_t i = 0; i < sm.size(); i += std::max<size_t>(1, sm.size() / 400))
+                if (sm[i].hasEle) e.push_back({ px(i), c.bottom - (sm[i].ele - lo) / span * chh * 0.8f });
+            polyline(e, MUTE, 2);
+        }
         // One averaged point every 2 px. Heart rate is scaled from 40 bpm, and breaks where the monitor had no data.
         std::vector<D2D1_POINT_2F> pts, hr;
         size_t buckets = (size_t)(cw / 2);
@@ -635,6 +687,7 @@ static void drawHistory() {
     };
     legend(ACC, L"Power");
     if (s.maxHr > 0) legend(BAD, L"Heart rate");
+    if (std::any_of(sm.begin(), sm.end(), [](const Sample& v) { return v.hasEle; })) legend(MUTE, L"Elevation");
     legend(LINE, L"Warm-up / cool-down");
 }
 
@@ -710,6 +763,57 @@ static void drawPresets() {
     if (!why.empty()) text(why, rc(go.left - 400, go.top - 40, go.right, go.top - 8), 20, FG, REG, 2);
 }
 
+// Route picker: GPX files from the Routes folder on the left (drag to scroll), the chosen one on the right.
+static void drawRoutes() {
+    topBar(L"Routes", -1, barButton(B_BACK, L"Back"));
+    float x = 27 + textWidth(L"Routes", 36, SEMI) + 20;
+    text(curName(), rc(x, 0, x + 300, BAR), 28, MUTE);
+    D2D1_RECT_F pn = rc(560, kList.top, W - 27, kList.bottom);
+    if (g_routes.empty()) {
+        fill(rc(kList.left, kList.top, pn.right, kList.bottom), PANEL, 11);
+        text(L"No routes yet", rc(0, kList.top, W, kList.top + 280), 34, FG, SEMI, 1, 2);
+        text(L"Copy GPX files with elevation into this folder, then open Routes again:", rc(0, kList.top + 300, W, kList.top + 336), 22, MUTE, REG, 1, 1);
+        text(g_routesDir, rc(60, kList.top + 344, W - 60, kList.top + 384), 22, FG, MED, 1, 1);
+        return;
+    }
+    const float rowH = 100, rowGap = 10;
+    g_scrollMax = std::max(0.f, g_routes.size() * (rowH + rowGap) - rowGap - (kList.bottom - kList.top));
+    g_scroll = std::clamp(g_scroll, 0.f, g_scrollMax);
+    R->PushAxisAlignedClip(kList, D2D1_ANTIALIAS_MODE_ALIASED);
+    for (size_t i = 0; i < g_routes.size(); i++) {
+        float y = kList.top + i * (rowH + rowGap) - g_scroll;
+        if (y > kList.bottom || y + rowH < kList.top) continue;
+        const Route& r = g_routes[i];
+        D2D1_RECT_F row = rc(kList.left, y, kList.right, y + rowH);
+        float a = g_alpha;
+        if (!r.hasEle) g_alpha = 0.45f;
+        fill(row, PANEL, 11);
+        hit(B_RROW + (int)i, rc(row.left, std::max(row.top, kList.top), row.right, std::min(row.bottom, kList.bottom)), 11);
+        if ((int)i == g_routeSel) outline(row, ACC, 11, 2.5f);
+        text(r.name, rc(row.left + 20, y + 12, row.right - 170, y + 52), 26, FG, SEMI);
+        text(r.hasEle ? km(r.length()) + L" · +" + num(r.gain) + L" m" : L"No elevation data", rc(row.left + 20, y + 54, row.right - 170, y + 88), 20, MUTE);
+        if (r.hasEle) elevation(r, rc(row.right - 160, y + 20, row.right - 20, y + rowH - 20), r.length());
+        g_alpha = a;
+    }
+    R->PopAxisAlignedClip();
+
+    const Route& r = g_routes[g_routeSel];
+    fill(pn, PANEL, 11);
+    text(r.name, rc(pn.left + 28, pn.top + 18, pn.right - 28, pn.top + 66), 34, FG, SEMI);
+    text(km(r.length()) + (r.hasEle ? L" · +" + num(r.gain) + L" m climb" : wstring()) + L" · " +
+         std::filesystem::path(r.file).filename().wstring(), rc(pn.left + 28, pn.top + 72, pn.right - 28, pn.top + 102), 21, MUTE);
+    text(L"Resistance follows the slope ahead. Use − / + during the ride to shift it.", rc(pn.left + 28, pn.top + 102, pn.right - 28, pn.top + 132), 21, MUTE);
+    D2D1_RECT_F c = rc(pn.left + 28, pn.top + 170, pn.right - 28, pn.bottom - 140);
+    if (r.hasEle) elevation(r, c, r.length());
+    else text(L"This file has no elevation data, so it can't set resistance.", c, 22, FG, REG, 1, 1);
+    fill(rc(c.left, c.bottom, c.right, c.bottom + 1.5f), LINE);
+    BikeData b = bikeRead();
+    wstring why = !r.hasEle ? L"No elevation data" : !b.connected ? L"Waiting for the bike…" : L"";
+    D2D1_RECT_F go = rc(pn.right - 28 - 240, pn.bottom - 100, pn.right - 28, pn.bottom - 28);
+    button(B_RIDE_ROUTE, go, L"Start", ST_ACCENT, why.empty(), 30);
+    if (!why.empty()) text(why, rc(go.left - 400, go.top - 40, go.right, go.top - 8), 20, FG, REG, 2);
+}
+
 // Sets the design-space-to-window scaling; non-16:9 screens get plain bars.
 static void layout(float w, float h) {
     // shortcut: non-16:9 screens get plain bars at the sides or top; add a second layout if a 4:3 screen ever matters
@@ -731,6 +835,7 @@ static void draw(float w, float h) {
     case FORM: drawForm(); break;
     case HISTORY: drawHistory(); break;
     case PRESETS: drawPresets(); break;
+    case ROUTES: drawRoutes(); break;
     }
 }
 
@@ -841,11 +946,15 @@ static void openHistory() {
 // ---- workout control
 static void keepAwake(bool on) { SetThreadExecutionState(ES_CONTINUOUS | (on ? ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : 0)); }
 
-static void startWorkout(bool preset) {
+static void startWorkout(bool preset, bool route = false) {
     g_wk = Workout();
     if (cur()) { g_wk.age = cur()->age; g_wk.weightKg = cur()->weight; }
     g_preset = preset;
+    g_route = route;
+    if (route) g_rt = g_routes[g_routeSel];
     g_wk.mainLength = preset ? g_len * 60 : 0;
+    g_wk.routeLength = route ? g_rt.length() : 0;
+    g_routeAt = 0;
     g_offset = 0;
     g_steer = HrSteer();
     g_sentLevel = 0;
@@ -869,7 +978,8 @@ static void finishWorkout() {
     if (g_wk.endedInWarmup) g_saveNote = L"Not saved · ended during warm-up";
     else if (!cur()) g_saveNote = L"Not saved · Guest workouts aren't saved";
     else if (!g_wk.worthSaving()) g_saveNote = L"Not saved · main part under " + clock(Workout::kMinMainToSave);
-    else if (!saveWorkout(cur()->name, g_start, g_preset ? L"Preset" : L"Free ride", g_preset ? kProgName[(int)g_prog] : L"", g_wk))
+    else if (!saveWorkout(cur()->name, g_start, g_route ? L"Route" : g_preset ? L"Preset" : L"Free ride",
+                          g_route ? g_rt.name.c_str() : g_preset ? kProgName[(int)g_prog] : L"", g_wk))
         g_saveNote = L"Not saved · couldn't write to the Data folder";
     else { g_saved = true; g_saveNote = L"Saved"; reloadProfiles(cur()->name); }
     g_screen = SUMMARY;
@@ -879,7 +989,17 @@ static void afterPhaseChange(Phase before) {
     if (g_wk.phase == Phase::Cooldown && before != Phase::Cooldown) bikeSetResistance(1);
     if (g_wk.phase == Phase::Done && before != Phase::Done) finishWorkout();
 }
+static void openRoutes() {
+    CreateDirectoryW(g_routesDir.c_str(), nullptr);  // so there's a folder to copy GPX files into
+    g_routes = loadRoutes(g_routesDir);
+    g_routeSel = 0;
+    for (int i = (int)g_routes.size() - 1; i >= 0; i--)
+        if (g_routes[i].hasEle) g_routeSel = i;  // the first usable one
+    g_scroll = 0;
+    g_screen = ROUTES;
+}
 static void onButton(int id) {
+    if (id >= B_RROW) { g_routeSel = id - B_RROW; return; }
     if (id >= B_ROW) { selectRow(id - B_ROW); return; }
     if (id >= B_LEN) { g_len = kLengths[id - B_LEN]; return; }
     if (id >= B_PROG) { g_prog = (Program)(id - B_PROG); return; }
@@ -893,6 +1013,8 @@ static void onButton(int id) {
     case B_FREE: startWorkout(false); return;
     case B_PRESETS: g_screen = PRESETS; return;
     case B_START: startWorkout(true); return;
+    case B_ROUTES: openRoutes(); return;
+    case B_RIDE_ROUTE: startWorkout(false, true); return;
     case B_NEW: openForm(-1); return;
     case B_HISTORY: case B_VIEW: openHistory(); return;
     case B_BACK: case B_DONE: g_screen = HOME; return;
@@ -905,7 +1027,7 @@ static void onButton(int id) {
     case B_END: g_wk.end(); break;
     case B_MINUS: case B_PLUS: {
         int dir = id == B_PLUS ? 1 : -1;
-        if (!g_preset) bikeSetResistance(b.resistance + dir);
+        if (!g_preset && !g_route) bikeSetResistance(b.resistance + dir);
         else if (isHrProgram(g_prog)) g_offset = std::clamp(g_offset + 5 * dir, -20, 20);
         else g_offset = std::clamp(g_offset + dir, -10, 10);
         break;
@@ -918,7 +1040,24 @@ static void tick(double dt) {
     BikeData b = bikeRead();
     int hr = heartRate();
     Phase before = g_wk.phase;
+    size_t n = g_wk.samples.size();
     g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance, hr);
+    if (g_route && g_wk.phase == Phase::Main) {
+        double pos = std::min(g_wk.mainDistM, g_rt.length()), grade = g_rt.gradeAt(pos);
+        for (size_t i = n; i < g_wk.samples.size(); i++) {  // the second just recorded
+            Sample& s = g_wk.samples[i];
+            s.hasEle = true;
+            s.ele = (float)g_rt.eleAt(pos);
+            s.grade = (float)grade;
+        }
+        // The road's level changes at most every 5 s so bumpy elevation data doesn't make it jump; the offset applies at once.
+        ULONGLONG now = GetTickCount64();
+        if (!g_wk.paused() && b.cadence > 0 && now >= g_routeAt + 5000) {
+            int lvl = routeLevel(grade, b.cadence, g_wk.weightKg);
+            if (lvl != g_routeBase || !g_routeAt) { g_routeBase = lvl; g_routeAt = now; }
+        }
+        if (g_routeAt) steerBike(std::clamp(g_routeBase + g_offset, 1, 32), b);
+    }
     if (g_preset && g_wk.phase == Phase::Main) {
         if (isHrProgram(g_prog) && !g_wk.paused()) {
             int lo, hi;
@@ -983,7 +1122,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (x >= h.r.left && x <= h.r.right && y >= h.r.top && y <= h.r.bottom) id = h.id;
         if (msg == WM_POINTERDOWN) {
             g_pressed = id;
-            g_dragging = g_screen == HISTORY && x >= kList.left && x <= kList.right && y >= kList.top && y <= kList.bottom;
+            g_dragging = (g_screen == HISTORY || g_screen == ROUTES) && x >= kList.left && x <= kList.right && y >= kList.top && y <= kList.bottom;
             g_dragY = y;
             g_dragScroll = g_scroll;
         } else {
@@ -1034,7 +1173,16 @@ static int shot(wstring name, const wchar_t* file, UINT w, UINT h) {
                 g_wk.end();
                 ride(60, false);
                 SYSTEMTIME t = { 2026, 11, 0, (WORD)(17 + d * 2), (WORD)(7 + d % 2 * 11), (WORD)(10 + d * 7), 0, 0 };
-                saveWorkout(L"Alex", t, L"Free ride", L"", g_wk);
+                auto routes = loadRoutes(g_routesDir);
+                if (d == 5 && !routes.empty() && routes[0].hasEle) {  // the newest one rides the first route, for its elevation line
+                    const Route& r = routes[0];
+                    g_wk.routeLength = r.length();
+                    for (auto& x : g_wk.samples)
+                        if (x.phase == Phase::Main) { x.hasEle = true; x.ele = (float)r.eleAt(std::fmod(x.distanceM - 450, r.length())); }
+                    saveWorkout(L"Alex", t, L"Route", r.name.c_str(), g_wk);
+                } else {
+                    saveWorkout(L"Alex", t, L"Free ride", L"", g_wk);
+                }
             }
         }
         reloadProfiles(L"Alex");
@@ -1049,14 +1197,19 @@ static int shot(wstring name, const wchar_t* file, UINT w, UINT h) {
     } else if (name == L"presets" || name == L"presets-hr") {
         if (name == L"presets-hr") g_prog = Program::FatBurn;
         g_screen = PRESETS;
+    } else if (name == L"routes") {
+        openRoutes();
     } else if (name != L"home" && name != L"home-nobike" && name != L"home-profiles") {
         bool preset = name.find(L"preset") != wstring::npos;  // preset-hills, preset-fatburn, summary-preset
+        bool route = name.find(L"route") != wstring::npos;    // route, summary-route: the first file in Routes
         if (name.find(L"fatburn") != wstring::npos) g_prog = Program::FatBurn;
-        startWorkout(preset);
+        if (route) openRoutes();
+        if (route && g_routes.empty()) return 1;
+        startWorkout(preset, route);
         if (name == L"warmup") ride(22, false);
         else {
             ride(60, false);
-            ride(761, true);
+            ride(route ? 400 : 761, true);
             bikeSetResistance(14);
             if (preset) {
                 g_offset = isHrProgram(g_prog) ? 0 : 2;
@@ -1110,7 +1263,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    wstring dataDir = wstring(exe).substr(0, wstring(exe).find_last_of(L'\\')) + L"\\Data";
+    wstring exeDir = wstring(exe).substr(0, wstring(exe).find_last_of(L'\\')), dataDir = exeDir + L"\\Data";
+    g_routesDir = exeDir + L"\\Routes";
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool windowed = false;
