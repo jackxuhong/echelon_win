@@ -38,6 +38,7 @@ enum : UINT32 { BG = 0x0E1417, PANEL = 0x172127, LINE = 0x26333A, FG = 0xEEF3F4,
                 ACC = 0xFFB547, ACC_INK = 0x241703, OK = 0x5FD38D, BAD = 0xFF6159 };
 static const UINT32 kZone[6] = { LINE, 0x8AA7B6, 0x4FA3FF, 0x5FD38D, 0xFFB547, 0xFF6159 };  // [0] = below zone 1
 static const float W = 1366, H = 768;
+static const float BAR = 100, TOP = BAR + 16;  // top bar height; where screen content starts
 static const DWRITE_FONT_WEIGHT REG = DWRITE_FONT_WEIGHT_NORMAL, MED = DWRITE_FONT_WEIGHT_MEDIUM, SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 // ---- Direct2D state
@@ -224,29 +225,26 @@ static void badge(const wstring& s, float x, float y, UINT32 bg, UINT32 fg) {
 
 // A status chip ending at `right`; returns where the next one should end.
 static float chip(float right, const wstring& s, UINT32 dot) {
-    float w = textWidth(s, 20, REG) + 56;
-    D2D1_RECT_F c = rc(right - w, 13, right, 47);
-    fill(c, PANEL, 17);
-    outline(c, LINE, 17, 1.5f);
-    R->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.left + 21, 30), 6, 6), br(dot));
-    text(s, rc(c.left + 36, 13, c.right, 47), 20, FG);
-    return c.left - 10;
+    float w = textWidth(s, 32, MED) + 82;
+    D2D1_RECT_F c = rc(right - w, BAR / 2 - 30, right, BAR / 2 + 30);
+    fill(c, PANEL, 30);
+    outline(c, LINE, 30, 1.5f);
+    R->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.left + 32, BAR / 2), 10, 10), br(dot));
+    text(s, rc(c.left + 54, c.top, c.right, c.bottom), 32, FG, MED);
+    return c.left - 14;
 }
 
-// Top bar: title, optional phase pills, then [note] [HR chip] [bike chip] [clock] ending at `right`. Callers put
-// their own buttons to the right of that.
+// Top bar: title, a Warm-up / Cool-down pill (nothing in the main part), then [note] [HR chip] [bike chip] [clock]
+// ending at `right`. Callers put their own buttons to the right of that. Sized to be read from the saddle.
 static void topBar(const wstring& title, int phase, float right = W - 27, bool status = true, const wstring& note = L"") {
-    fill(rc(0, 59, W, 60), LINE);
-    text(title, rc(27, 0, 700, 60), 26, FG, SEMI);
-    if (phase >= 0) {
-        const wchar_t* names[] = { L"Warm-up", L"Main", L"Cool-down" };
-        float x = 27 + textWidth(title, 26, SEMI) + 24;
-        for (int i = 0; i < 3; i++) {
-            float w = textWidth(names[i], 19, SEMI) + 24;
-            fill(rc(x, 15, x + w, 45), i == phase ? ACC : PANEL, 5);
-            text(names[i], rc(x, 15, x + w, 45), 19, i == phase ? ACC_INK : MUTE, SEMI, 1, 1);
-            x += w + 6;
-        }
+    fill(rc(0, BAR - 1, W, BAR), LINE);
+    text(title, rc(27, 0, 700, BAR), 36, FG, SEMI);
+    if (phase == (int)Phase::Warmup || phase == (int)Phase::Cooldown) {
+        const wchar_t* name = phase == (int)Phase::Warmup ? L"Warm-up" : L"Cool-down";
+        float x = 27 + textWidth(title, 36, SEMI) + 24, w = textWidth(name, 28, SEMI) + 32;
+        D2D1_RECT_F p = rc(x, BAR / 2 - 25, x + w, BAR / 2 + 25);
+        fill(p, ACC, 8);
+        text(name, p, 28, ACC_INK, SEMI, 1, 1);
     }
     if (!status) return;
     float x = right;
@@ -254,19 +252,21 @@ static void topBar(const wstring& title, int phase, float right = W - 27, bool s
     GetLocalTime(&t);
     wchar_t hm[8];
     swprintf(hm, 8, L"%02d:%02d", t.wHour, t.wMinute);
-    text(hm, rc(x - 80, 0, x, 60), 22, FG, REG, 2);
-    x -= 100;
+    text(hm, rc(x - 120, 0, x, BAR), 36, FG, REG, 2);
+    x -= 136;
     BikeData b = bikeRead();
-    x = chip(x, b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…", b.connected ? OK : BAD);
+    // During a ride the bar is crowded, so the bike chip shrinks to "Bike"; its dot still says connected or not.
+    wstring bike = phase >= 0 ? L"Bike" : b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…";
+    x = chip(x, bike, b.connected ? OK : BAD);
     int hr = heartRate();
     x = chip(x, hr ? L"HR " + num(hr) : L"HR --", hr ? OK : LINE);  // the monitor is optional, so no red
-    if (!note.empty()) text(note, rc(x - 300, 0, x - 8, 60), 22, FG, SEMI, 2);
+    if (!note.empty()) text(note, rc(x - 360, 0, x - 12, BAR), 40, FG, SEMI, 2);
 }
 // A button at the right end of the top bar; returns where the status should end.
 static float barButton(int id, const wstring& s, int style = ST_GHOST) {
-    float w = textWidth(s, 21, SEMI) + 48;
-    button(id, rc(W - 27 - w, 10, W - 27, 50), s, style, true, 21);
-    return W - 27 - w - 20;
+    float w = textWidth(s, 28, SEMI) + 60;
+    button(id, rc(W - 27 - w, BAR / 2 - 30, W - 27, BAR / 2 + 30), s, style, true, 28);
+    return W - 27 - w - 24;
 }
 
 // A modal Cancel / yes dialog over the dimmed screen. Draw it last: it drops the screen's touch targets.
@@ -312,9 +312,9 @@ static int programWant() {
 static void drawHome() {
     BikeData b = bikeRead();
     topBar(L"EX-5 Console", -1, barButton(B_EXIT, L"Exit"));
-    label(L"WHO'S RIDING?", rc(41, 82, 600, 110));
+    label(L"WHO'S RIDING?", rc(41, TOP + 4, 600, TOP + 32));
     int n = (int)g_profiles.size(), tiles = 1 + n + (n < kMaxProfiles);
-    const float gap = 12, top = 112, bot = 222, tw = std::min(220.f, (W - 82 - gap * (tiles - 1)) / tiles);
+    const float gap = 12, top = TOP + 34, bot = top + 106, tw = std::min(220.f, (W - 82 - gap * (tiles - 1)) / tiles);
     for (int i = -1; i < tiles - 1; i++) {
         float x = 41 + (i + 1) * (tw + gap);
         D2D1_RECT_F r = rc(x, top, x + tw, bot);
@@ -342,14 +342,14 @@ static void drawHome() {
     for (int i = 0; i <= 30; i++) wave.push_back({ 5 + 3.0f * i, 36 - 18 * sinf(3.14159f * i / 30 * 1.3f) + 4 * sinf(i * 0.9f) });
     std::vector<Mode> modes = {
         { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, B_FREE, { { 5, 40 }, { 95, 40 } } },
-        { L"Presets", L"Hills, intervals, heart-rate programs", true, B_PRESETS,
+        { L"Presets", L"Programs of 20 to 45 min", true, B_PRESETS,
           { { 5, 42 }, { 20, 42 }, { 20, 30 }, { 35, 30 }, { 35, 14 }, { 50, 14 }, { 50, 30 }, { 65, 30 }, { 65, 22 }, { 80, 22 }, { 80, 42 }, { 95, 42 } } },
         { L"Routes", cur() && cur()->weight ? L"Coming in a later step" : L"Needs a profile with weight", false, B_NONE, wave },
     };
     if (cur()) modes.push_back({ L"History", workoutCount(cur()->workouts), true, B_HISTORY, {} });
     float mgap = 19, w = (W - 82 - (modes.size() - 1) * mgap) / modes.size();
     for (size_t i = 0; i < modes.size(); i++) {
-        D2D1_RECT_F r = rc(41 + i * (w + mgap), 244, 41 + i * (w + mgap) + w, 727);
+        D2D1_RECT_F r = rc(41 + i * (w + mgap), bot + 20, 41 + i * (w + mgap) + w, 727);
         float a = g_alpha;
         if (!modes[i].enabled) g_alpha = 0.4f;
         fill(r, PANEL, 16);
@@ -378,7 +378,7 @@ static void drawRide() {
     topBar(rideTitle(), (int)g_wk.phase, W - 27, true,  // "Time": not the wall clock
            g_preset && inMain ? clock(g_wk.mainMoving) + L" / " + clock(g_len * 60) : L"Time " + clock(g_wk.moving));
 
-    const float L = 27, T = 76, Rr = W - 27, B = H - 22, gap = 14, side = 246, strip = 191;
+    const float L = 27, T = BAR + 14, Rr = W - 27, B = H - 20, gap = 14, side = 246, strip = 182;
     float cw = (Rr - L - side - 3 * gap) / 3, rh = (B - T - strip - 2 * gap) / 2;
     auto cell = [&](int c, int r) { return rc(L + c * (cw + gap), T + r * (rh + gap), L + c * (cw + gap) + cw, T + r * (rh + gap) + rh); };
     tile(cell(0, 0), L"POWER", num(bikePower(b.cadence, b.resistance)), L"W");
@@ -478,7 +478,7 @@ static void drawRide() {
     wstring head = L"Heart rate below target", more = L"Pedal faster to reach " + hrRange(lo, hi);
     if (g_steer.prompt == HrSteer::EASE_OFF) { head = L"Heart rate above target"; more = L"Ease off to get back to " + hrRange(lo, hi); }
     if (g_steer.prompt == HrSteer::LOST) { head = L"Heart-rate monitor lost"; more = L"Resistance holds at " + num(g_steer.level) + L" until it's back"; }
-    D2D1_RECT_F bn = rc(L, 70, Rr, 126);
+    D2D1_RECT_F bn = rc(L, T - 6, Rr, T + 50);
     fill(bn, ACC, 11);
     text(head, rc(bn.left + 24, bn.top, bn.right, bn.bottom), 26, ACC_INK, SEMI);
     float hx = bn.left + 24 + textWidth(head, 26, SEMI) + 20;
@@ -508,14 +508,14 @@ static void zoneBar(D2D1_RECT_F r, const double secs[6], bool has) {
 static void drawSummary() {
     topBar(g_wk.endedInWarmup ? L"Workout ended" : L"Workout complete", -1);
     wstring title = rideTitle();
-    text(title, rc(41, 76, 600, 140), 44, FG, SEMI, 0, 1);
+    text(title, rc(41, TOP - 4, 600, TOP + 52), 44, FG, SEMI, 0, 1);
     float x = 41 + textWidth(title, 44, SEMI) + 24;
     wstring w = curName() + L" · " + when(g_start, true);
-    text(w, rc(x, 76, x + 600, 140), 23, MUTE);
+    text(w, rc(x, TOP - 4, x + 600, TOP + 52), 23, MUTE);
     x += textWidth(w, 23, REG) + 24;
-    badge(g_saveNote, x, 92, g_saved ? OK : LINE, g_saved ? ACC_INK : FG);
+    badge(g_saveNote, x, TOP + 8, g_saved ? OK : LINE, g_saved ? ACC_INK : FG);
 
-    const float gap = 14, top = 156, bot = 560, cw = (W - 82 - 3 * gap) / 4, rh = (bot - top - gap) / 2;
+    const float gap = 14, top = TOP + 64, bot = 568, cw = (W - 82 - 3 * gap) / 4, rh = (bot - top - gap) / 2;
     auto cell = [&](int c, int r) { return rc(41 + c * (cw + gap), top + r * (rh + gap), 41 + c * (cw + gap) + cw, top + r * (rh + gap) + rh); };
     bool kg = g_wk.weightKg > 0, hr = g_wk.hrSecs > 0;
     tile(cell(0, 0), L"DURATION", clock(g_wk.moving), L"", 64);
@@ -527,20 +527,20 @@ static void drawSummary() {
     tile(cell(2, 1), L"AVG / MAX HR", hr ? num(g_wk.avgHr()) : L"--", hr ? L"/ " + num(g_wk.maxHr) + L" bpm" : L"", 64);
     if (g_preset) tile(cell(3, 1), L"ENDED", g_wk.endedEarly() ? L"Early" : L"Completed", L"", 44);
     else tile(cell(3, 1), L"MAX SPEED", num(bikeSpeedKmh(g_wk.maxCadence), 1), L"km/h", 64);
-    zoneBar(rc(41, 584, W - 41 - 584, 740), g_wk.zoneSecs, g_wk.age > 0 && hr);
+    zoneBar(rc(41, 588, W - 41 - 584, 740), g_wk.zoneSecs, g_wk.age > 0 && hr);
     if (g_saved) button(B_VIEW, rc(W - 41 - 240 - 20 - 300, 664, W - 41 - 260, 740), L"View in history", ST_GHOST, true, 26);
     button(B_DONE, rc(W - 41 - 240, 664, W - 41, 740), L"Done", ST_ACCENT, true, 30);
 }
 
 // Profile form. The text boxes are real Windows edit controls (so the touch keyboard works) placed over these boxes.
 // Everything sits in the top half so the touch keyboard doesn't cover it.
-static D2D1_RECT_F fieldBox(int i) { float x = i % 2 ? 703.f : 41.f, y = i < 2 ? 112.f : 262.f; return rc(x, y, x + 622, y + 64); }
+static D2D1_RECT_F fieldBox(int i) { float x = i % 2 ? 703.f : 41.f, y = i < 2 ? TOP + 36 : TOP + 186; return rc(x, y, x + 622, y + 64); }
 static void drawForm() {
     topBar(g_editing >= 0 ? L"Edit profile" : L"New profile", -1, 0, false);
-    float x = W - 27;
-    button(B_SAVE, rc(x - 130, 10, x, 50), L"Save", ST_ACCENT, true, 21);
-    button(B_CANCEL, rc(x - 272, 10, x - 142, 50), L"Cancel", ST_GHOST, true, 21);
-    if (g_editing >= 0) button(B_DELETE, rc(x - 484, 10, x - 284, 50), L"Delete profile", ST_GHOST, true, 21);
+    float x = W - 27, y0 = BAR / 2 - 30, y1 = BAR / 2 + 30;
+    button(B_SAVE, rc(x - 150, y0, x, y1), L"Save", ST_ACCENT, true, 28);
+    button(B_CANCEL, rc(x - 314, y0, x - 164, y1), L"Cancel", ST_GHOST, true, 28);
+    if (g_editing >= 0) button(B_DELETE, rc(x - 568, y0, x - 328, y1), L"Delete profile", ST_GHOST, true, 28);
     static const wchar_t* names[] = { L"Name *", L"Email", L"Age", L"Weight (kg)" };
     static const wchar_t* hints[] = { L"Up to 24 characters", L"Saved for emailing summaries in a later version.",
                                       L"Turns on heart-rate zones and programs.", L"Turns on calories and routes." };
@@ -560,11 +560,11 @@ static void drawForm() {
            B_DEL_NO, B_DEL_YES, L"Delete", ST_DANGER);
 }
 
-static const D2D1_RECT_F kList = { 27, 76, 540, H - 22 };
+static const D2D1_RECT_F kList = { 27, BAR + 14, 540, H - 20 };
 static void drawHistory() {
     topBar(L"History", -1, barButton(B_BACK, L"Back"));
-    float x = 27 + textWidth(L"History", 26, SEMI) + 20;
-    text(curName() + L" · " + workoutCount(g_hist.size()), rc(x, 0, x + 420, 60), 21, MUTE);
+    float x = 27 + textWidth(L"History", 36, SEMI) + 20;
+    text(curName() + L" · " + workoutCount(g_hist.size()), rc(x, 0, x + 360, BAR), 28, MUTE);
 
     const float rowH = 100, rowGap = 10;
     g_scrollMax = std::max(0.f, g_hist.size() * (rowH + rowGap) - rowGap - (kList.bottom - kList.top));
@@ -586,7 +586,7 @@ static void drawHistory() {
     }
     R->PopAxisAlignedClip();
 
-    D2D1_RECT_F p = rc(560, 76, W - 27, H - 22);
+    D2D1_RECT_F p = rc(560, kList.top, W - 27, kList.bottom);
     fill(p, PANEL, 11);
     if (g_histSel < 0) {
         text(L"No saved workouts yet", rc(p.left, p.top, p.right, p.top + 340), 30, FG, SEMI, 1, 2);
@@ -641,8 +641,8 @@ static void drawHistory() {
 // Preset picker: programs on the left, the chosen one's details, length and Start on the right.
 static void drawPresets() {
     topBar(L"Presets", -1, barButton(B_BACK, L"Back"));
-    float x = 27 + textWidth(L"Presets", 26, SEMI) + 20;
-    text(curName(), rc(x, 0, x + 300, 60), 21, MUTE);
+    float x = 27 + textWidth(L"Presets", 36, SEMI) + 20;
+    text(curName(), rc(x, 0, x + 300, BAR), 28, MUTE);
     int age = cur() ? cur()->age : 0, lo = 0, hi = 0;
     for (int i = 0; i < 5; i++) {
         Program p = (Program)i;
@@ -652,7 +652,7 @@ static void drawPresets() {
             if (isHrProgram(p)) hrTarget(p, age, 0, &lo, &hi);
             sub = isHrProgram(p) ? (p == Program::FatBurn ? L"Zone 2 · " : L"Zone 3 · ") + hrRange(lo, hi) : subs[i];
         }
-        D2D1_RECT_F r = rc(27, 76 + i * 122.f, 540, 76 + i * 122.f + 112);
+        D2D1_RECT_F r = rc(27, kList.top + i * 122.f, 540, kList.top + i * 122.f + 112);
         float a = g_alpha;
         if (!why.empty()) g_alpha = 0.45f;
         fill(r, PANEL, 11);
@@ -665,7 +665,7 @@ static void drawPresets() {
         g_alpha = a;
     }
 
-    D2D1_RECT_F pn = rc(560, 76, W - 27, H - 22);
+    D2D1_RECT_F pn = rc(560, kList.top, W - 27, kList.bottom);
     fill(pn, PANEL, 11);
     bool hrp = isHrProgram(g_prog);
     if (hrp) hrTarget(g_prog, age, 0, &lo, &hi);

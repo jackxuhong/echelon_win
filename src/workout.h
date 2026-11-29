@@ -111,7 +111,7 @@ struct Sample { float cadence, power, distanceM; Phase phase; int resistance, hr
 
 struct Workout {
     static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3;
-    static constexpr double kMinMainToSave = 300;  // set to 60 while testing on the tablet
+    static constexpr double kMinMainToSave = 60;
 
     int age = 0;          // from the profile, 0 = not set: no zones
     double weightKg = 0;  // from the profile, 0 = not set: no calories
