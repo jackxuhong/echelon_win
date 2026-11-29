@@ -107,7 +107,13 @@ struct HrSteer {
 enum class Phase { Warmup, Main, Cooldown, Done };
 
 // One per second of moving time; its index is the time in seconds. hr 0 = none.
-struct Sample { float cadence, power, distanceM; Phase phase; int resistance, hr; };
+struct Sample {
+    float cadence, power, distanceM;
+    Phase phase;
+    int resistance, hr;
+    bool hasEle = false;  // routes only
+    float ele = 0, grade = 0;
+};
 
 struct Workout {
     static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3;
@@ -117,8 +123,10 @@ struct Workout {
     double weightKg = 0;  // from the profile, 0 = not set: no calories
     double kcal = 0, hrSum = 0, hrSecs = 0, maxHr = 0, zoneSecs[6] = {};  // zoneSecs[0] = below zone 1
     double avgHr() const { return hrSecs > 0 ? hrSum / hrSecs : 0; }
-    double mainLength = 0;  // seconds of pedalling after which the main part ends by itself; 0 = only End ends it
-    bool endedEarly() const { return mainLength > 0 && mainMoving < mainLength; }
+    double mainLength = 0;   // presets: seconds of pedalling after which the main part ends by itself
+    double routeLength = 0;  // routes: metres after which the main part ends by itself
+    double mainDistM = 0;    // distance ridden in the main part: the position along a route
+    bool endedEarly() const { return (mainLength > 0 && mainMoving < mainLength) || (routeLength > 0 && mainDistM < routeLength); }
 
     Phase phase = Phase::Warmup;
     double phaseLeft = kWarmup;  // seconds left in warm-up or cool-down
@@ -157,7 +165,8 @@ struct Workout {
         for (sampleAcc += dt; sampleAcc >= 1; sampleAcc -= 1)
             samples.push_back({ (float)cadence, (float)power, (float)distanceM, phase, resistance, hr });
         if (phase == Phase::Main) {
-            if ((mainMoving += dt) >= mainLength && mainLength > 0) next();
+            mainDistM += bikeSpeedKmh(cadence) / 3.6 * dt;
+            if (((mainMoving += dt) >= mainLength && mainLength > 0) || (routeLength > 0 && mainDistM >= routeLength)) next();
         } else if ((phaseLeft -= dt) <= 0) {
             next();
         }

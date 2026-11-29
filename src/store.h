@@ -28,7 +28,7 @@ std::vector<Profile> loadProfiles();  // sorted by name
 std::wstring checkProfile(const Profile& p, const std::wstring& oldName, const std::vector<Profile>& all, int* field);
 bool saveProfile(const Profile& p, const std::wstring& oldName);  // renames the folder if the name changed
 bool deleteProfile(const std::wstring& name);                     // and all its workouts
-// mode: "Free ride" or "Preset"; program: the preset's name, or empty.
+// mode: "Free ride", "Preset" or "Route"; program: the preset's or route's name, or empty.
 bool saveWorkout(const std::wstring& profile, const SYSTEMTIME& start, const wchar_t* mode, const wchar_t* program, const Workout& w);
 std::vector<Saved> listWorkouts(const std::wstring& profile);  // newest first
 std::vector<Sample> loadSamples(const std::wstring& file);
