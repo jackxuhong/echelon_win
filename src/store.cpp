@@ -111,12 +111,13 @@ bool deleteProfile(const wstring& name) {
 
 static const wchar_t* phaseName(Phase p) { return p == Phase::Warmup ? L"warmup" : p == Phase::Main ? L"main" : L"cooldown"; }
 
-bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mode, const Workout& w) {
+bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mode, const wchar_t* program, const Workout& w) {
     wchar_t name[32];
     swprintf(name, 32, L"%04d-%02d-%02d_%02d-%02d.csv", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute);
     FILE* f = _wfopen((g_root / profile / name).c_str(), L"wx, ccs=UTF-8");  // x: never overwrite an existing workout
     if (!f) return false;
     fwprintf(f, L"start,%04d-%02d-%02d %02d:%02d:%02d\nmode,%ls\n", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond, mode);
+    if (*program) fwprintf(f, L"program,%ls\nlength_min,%.0f\n", program, w.mainLength / 60);
     fwprintf(f, L"total_s,%.0f\nmoving_s,%.0f\ndistance_km,%.3f\navg_speed_kmh,%.1f\nmax_speed_kmh,%.1f\n", w.elapsed, w.moving,
              w.distanceM / 1000, w.avgSpeedKmh(), bikeSpeedKmh(w.maxCadence));
     fwprintf(f, L"avg_power_w,%.0f\nmax_power_w,%.0f\navg_cadence_rpm,%.0f\n", w.avgPower(), w.maxPower, w.avgCadence());
@@ -127,7 +128,7 @@ bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mod
              opt(w.hrSecs > 0, w.maxHr).c_str());
     fwprintf(f, L"below_zones_s,%ls\n", opt(zones, w.zoneSecs[0]).c_str());
     for (int z = 1; z <= 5; z++) fwprintf(f, L"zone%d_s,%ls\n", z, opt(zones, w.zoneSecs[z]).c_str());
-    fwprintf(f, L"ended,completed\n\n");
+    fwprintf(f, L"ended,%ls\n\n", w.endedEarly() ? L"early" : L"completed");
     fwprintf(f, L"time_s,phase,cadence_rpm,speed_kmh,power_w,resistance,heart_rate_bpm,distance_km\n");
     for (size_t i = 0; i < w.samples.size(); i++) {
         const Sample& x = w.samples[i];
@@ -148,8 +149,8 @@ std::vector<Saved> listWorkouts(const wstring& profile) {
         fclose(f);
         Saved v;
         v.file = e.path().wstring();
-        v.mode = k[L"mode"];
-        if (v.mode.empty() || swscanf(k[L"start"].c_str(), L"%hu-%hu-%hu %hu:%hu:%hu", &v.start.wYear, &v.start.wMonth, &v.start.wDay,
+        v.mode = k[L"program"].empty() ? k[L"mode"] : k[L"program"] + L" · " + k[L"length_min"] + L" min";
+        if (k[L"mode"].empty() || swscanf(k[L"start"].c_str(), L"%hu-%hu-%hu %hu:%hu:%hu", &v.start.wYear, &v.start.wMonth, &v.start.wDay,
                                       &v.start.wHour, &v.start.wMinute, &v.start.wSecond) != 6)
             continue;  // not one of ours
         FILETIME ft;  // fills in the weekday

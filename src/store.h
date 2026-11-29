@@ -16,7 +16,7 @@ struct Profile {
 struct Saved {
     std::wstring file;  // full path
     SYSTEMTIME start = {};
-    std::wstring mode;
+    std::wstring mode;  // display title: "Free ride", or the program and length, e.g. "Hills · 30 min"
     double total = 0, moving = 0, distanceM = 0, avgSpeed = 0, maxSpeed = 0, avgPower = 0, maxPower = 0, avgCadence = 0;
     double kcal = 0, avgHr = 0, maxHr = 0, zoneSecs[6] = {};  // 0 = not recorded
 };
@@ -28,6 +28,7 @@ std::vector<Profile> loadProfiles();  // sorted by name
 std::wstring checkProfile(const Profile& p, const std::wstring& oldName, const std::vector<Profile>& all, int* field);
 bool saveProfile(const Profile& p, const std::wstring& oldName);  // renames the folder if the name changed
 bool deleteProfile(const std::wstring& name);                     // and all its workouts
-bool saveWorkout(const std::wstring& profile, const SYSTEMTIME& start, const wchar_t* mode, const Workout& w);
+// mode: "Free ride" or "Preset"; program: the preset's name, or empty.
+bool saveWorkout(const std::wstring& profile, const SYSTEMTIME& start, const wchar_t* mode, const wchar_t* program, const Workout& w);
 std::vector<Saved> listWorkouts(const std::wstring& profile);  // newest first
 std::vector<Sample> loadSamples(const std::wstring& file);
