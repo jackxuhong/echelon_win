@@ -1,0 +1,613 @@
+<title>EX-5 Tablet Console</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column for the spec; mockups break out wider in tablet bezels. Console screens keep their own fixed dark palette. */
+:root {
+  --bg: #f5f7f7;
+  --surface: #ffffff;
+  --fg: #172126;
+  --muted: #5b6a71;
+  --line: #d9e1e3;
+  --accent: #b86a00;
+  --accent-soft: #fff1dc;
+  --code-bg: #eef2f3;
+  --f-display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  --f-console: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11171a; --surface: #182126; --fg: #e4ebed; --muted: #95a4ab; --line: #2a363c;
+    --accent: #ffb547; --accent-soft: #33280f; --code-bg: #1d282d; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11171a; --surface: #182126; --fg: #e4ebed; --muted: #95a4ab; --line: #2a363c;
+  --accent: #ffb547; --accent-soft: #33280f; --code-bg: #1d282d; color-scheme: dark;
+}
+html { background: var(--bg); }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 4rem;
+}
+.wrap { max-width: 760px; margin: 0 auto; }
+.wide { max-width: 1100px; margin: 0 auto; }
+header.doc { max-width: 760px; margin: 0 auto; padding-block: 3rem 1.5rem; border-bottom: 1px solid var(--line); }
+.eyebrow { font-family: var(--f-display); font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: .8rem; color: var(--accent); }
+h1, h2, h3 { font-family: var(--f-display); line-height: 1.15; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.2rem, 5vw, 3.2rem); font-weight: 700; margin-block: .3rem .8rem; }
+h2 { font-size: 1.75rem; font-weight: 700; margin-block: 3rem .8rem; padding-top: .4rem; }
+h3 { font-size: 1.2rem; font-weight: 600; margin-block: 1.8rem .5rem; }
+p, ul, ol { margin-block: 0 1rem; }
+ul, ol { padding-left: 1.3rem; }
+li { margin-block: .25rem; }
+.lede { font-size: 1.1rem; color: var(--muted); max-width: 62ch; }
+.meta { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font-size: .9rem; color: var(--muted); margin-top: 1rem; }
+.meta b { color: var(--fg); font-weight: 600; }
+code, .mono { font-family: var(--f-mono); font-size: .88em; background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+.tbl { overflow-x: auto; margin-block: 0 1.2rem; }
+table { border-collapse: collapse; width: 100%; font-size: .93rem; }
+th, td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--f-display); font-weight: 600; letter-spacing: .04em; font-size: .85rem; text-transform: uppercase; color: var(--muted); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+.note { background: var(--accent-soft); border-radius: 8px; padding: .9rem 1.1rem; margin-block: 0 1.2rem; font-size: .95rem; }
+.note b { color: var(--accent); }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin-block: .5rem 1.4rem; }
+.flow > div { flex: 1 1 140px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .7rem .9rem; font-size: .9rem; }
+.flow b { display: block; font-family: var(--f-display); font-size: 1.05rem; }
+.flow .arrow { flex: 0 0 auto; background: none; border: none; padding: 0; align-self: center; color: var(--muted); }
+.toc { display: flex; flex-wrap: wrap; gap: .4rem .9rem; font-size: .9rem; margin-top: 1.2rem; }
+.toc a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.toc a:hover, .toc a:focus-visible { color: var(--accent); border-color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.decide li { margin-block: .6rem; }
+.decide b { font-weight: 600; }
+
+/* ---- Mockups: fixed console palette, sized by container width so they scale with the page ---- */
+figure.mock { margin: 2rem 0 2.6rem; }
+.tablet { background: #0a0d0f; border-radius: clamp(10px, 2.2vw, 24px); padding: clamp(8px, 2vw, 22px); box-shadow: 0 1px 0 #2b3236 inset, 0 10px 30px rgba(0,0,0,.18); max-width: 100%; }
+figcaption { max-width: 760px; margin: .8rem auto 0; font-size: .92rem; color: var(--muted); }
+figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05rem; margin-right: .4rem; }
+.screen {
+  --k-bg: #0e1417; --k-panel: #172127; --k-line: #26333a; --k-fg: #eef3f4; --k-mute: #8798a0; --k-acc: #ffb547; --k-acc-ink: #241703;
+  --z1: #8aa7b6; --z2: #4fa3ff; --z3: #5fd38d; --z4: #ffb547; --z5: #ff6159;
+  aspect-ratio: 1366 / 768; max-width: 100%; container-type: inline-size; overflow: hidden; border-radius: 4px;
+  background: var(--k-bg); color: var(--k-fg); font-family: var(--f-console); line-height: 1.15;
+  display: grid; grid-template-rows: auto 1fr; position: relative;
+}
+.bar { display: flex; align-items: center; gap: 2cqw; padding: 1cqw 2cqw; font-size: 1.55cqw; border-bottom: 1px solid var(--k-line); white-space: nowrap; }
+.bar .title { font-weight: 600; font-size: 1.9cqw; }
+.bar .sp { flex: 1; }
+.dot { display: inline-block; width: .8cqw; height: .8cqw; border-radius: 50%; background: var(--z3); margin-right: .5cqw; vertical-align: middle; }
+.dot.off { background: var(--k-line); }
+.k-mute { color: var(--k-mute); }
+.chip { display: inline-flex; align-items: center; gap: .5cqw; background: var(--k-panel); border: 1px solid var(--k-line); border-radius: 5cqw; padding: .35cqw 1.2cqw; }
+.phases { display: flex; gap: .4cqw; font-size: 1.4cqw; }
+.phases span { padding: .25cqw .9cqw; border-radius: .4cqw; color: var(--k-mute); background: var(--k-panel); }
+.phases span.on { background: var(--k-acc); color: var(--k-acc-ink); font-weight: 600; }
+.tile { background: var(--k-panel); border-radius: .8cqw; padding: 1cqw 1.4cqw; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.lbl { font-size: 1.3cqw; letter-spacing: .1em; text-transform: uppercase; color: var(--k-mute); font-weight: 500; }
+.big { font-size: 6.4cqw; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.big.md { font-size: 4.6cqw; }
+.big small { font-size: 1.8cqw; color: var(--k-mute); margin-left: .4cqw; font-weight: 500; }
+.zone { display: inline-block; padding: .2cqw .8cqw; border-radius: .4cqw; font-size: 1.4cqw; font-weight: 600; color: #0e1417; }
+.z1 { background: var(--z1); } .z2 { background: var(--z2); } .z3 { background: var(--z3); } .z4 { background: var(--z4); } .z5 { background: var(--z5); }
+.btn { display: inline-flex; align-items: center; justify-content: center; border-radius: .8cqw; font-size: 1.9cqw; font-weight: 600; padding: .9cqw 2cqw; background: var(--k-line); color: var(--k-fg); }
+.btn.acc { background: var(--k-acc); color: var(--k-acc-ink); }
+.btn.ghost { background: none; border: 1px solid var(--k-line); }
+.btn.dis { opacity: .35; }
+.wk { display: grid; grid-template-columns: 1fr 1fr 1fr 18cqw; grid-template-rows: 1fr 1fr 14cqw; gap: 1cqw; padding: 1.2cqw 2cqw 1.6cqw; min-height: 0; }
+.res { grid-column: 4; grid-row: 1 / span 2; align-items: center; text-align: center; }
+.res .big { font-size: 8cqw; }
+.res .pm { display: grid; grid-template-columns: 1fr 1fr; gap: .8cqw; width: 100%; }
+.res .pm .btn { font-size: 4cqw; padding: .4cqw 0; }
+.offset { font-size: 1.7cqw; color: var(--k-acc); font-weight: 600; }
+.chart { grid-column: 1 / span 3; background: var(--k-panel); border-radius: .8cqw; padding: .8cqw 1.2cqw; display: flex; flex-direction: column; gap: .4cqw; min-height: 0; }
+.chart svg { flex: 1; width: 100%; min-height: 0; }
+.ctl { grid-column: 4; display: grid; grid-template-rows: 1fr 1fr; gap: .8cqw; }
+.banner { position: absolute; left: 2cqw; right: 2cqw; top: 5.6cqw; background: var(--k-acc); color: var(--k-acc-ink); border-radius: .8cqw; padding: .9cqw 1.6cqw; font-size: 2.2cqw; font-weight: 700; display: flex; align-items: center; gap: 1.5cqw; z-index: 2; }
+.banner span { font-weight: 500; font-size: 1.7cqw; }
+.warm { grid-column: 1 / span 3; background: var(--k-panel); border: 2px solid var(--k-acc); border-radius: .8cqw; padding: 1cqw 2cqw; display: flex; align-items: center; gap: 2.5cqw; }
+.warm .big { color: var(--k-acc); }
+.warm p { margin: 0; font-size: 1.8cqw; color: var(--k-mute); flex: 1; }
+.warm p b { color: var(--k-fg); display: block; font-size: 2.4cqw; }
+/* home */
+.home { padding: 2cqw 3cqw 2.4cqw; display: grid; grid-template-rows: auto auto 1fr; gap: 1.4cqw; min-height: 0; }
+.h-lbl { font-size: 1.5cqw; letter-spacing: .1em; text-transform: uppercase; color: var(--k-mute); font-weight: 500; }
+.profiles { display: flex; gap: 1.2cqw; }
+.pf { background: var(--k-panel); border: 2px solid transparent; border-radius: 1cqw; padding: 1.1cqw 1.6cqw; min-width: 14cqw; display: flex; flex-direction: column; gap: .3cqw; position: relative; }
+.pf.on { border-color: var(--k-acc); }
+.pf b { font-size: 2.6cqw; font-weight: 600; }
+.pf span { font-size: 1.4cqw; color: var(--k-mute); }
+.pf .ed { position: absolute; right: 1cqw; top: .9cqw; font-size: 1.3cqw; color: var(--k-mute); border: 1px solid var(--k-line); border-radius: .4cqw; padding: 0 .6cqw; }
+.pf.add { border: 2px dashed var(--k-line); background: none; align-items: center; justify-content: center; color: var(--k-mute); }
+.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.4cqw; min-height: 0; }
+.mode { background: var(--k-panel); border-radius: 1.2cqw; padding: 2cqw; display: flex; flex-direction: column; justify-content: flex-end; gap: .6cqw; min-width: 0; }
+.mode svg { width: 100%; height: auto; flex: 1; }
+.mode b { font-size: 3.4cqw; font-weight: 600; line-height: 1; }
+.mode span { font-size: 1.5cqw; color: var(--k-mute); }
+.mode.dis { opacity: .4; }
+.mode.dis span { color: var(--k-fg); }
+/* lists */
+.split { display: grid; grid-template-columns: 38% 1fr; gap: 1.4cqw; padding: 1.4cqw 2cqw 1.8cqw; min-height: 0; }
+.list { display: flex; flex-direction: column; gap: .7cqw; min-height: 0; }
+.row { background: var(--k-panel); border: 2px solid transparent; border-radius: .8cqw; padding: .8cqw 1.2cqw; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .2cqw 1cqw; }
+.row.on { border-color: var(--k-acc); }
+.row b { font-size: 2cqw; font-weight: 600; }
+.row span { font-size: 1.35cqw; color: var(--k-mute); }
+.row .tag { font-size: 1.2cqw; border: 1px solid var(--k-line); border-radius: .4cqw; padding: .1cqw .6cqw; color: var(--k-mute); }
+.row.dis { opacity: .45; }
+.panel { background: var(--k-panel); border-radius: 1cqw; padding: 1.6cqw 2cqw; display: flex; flex-direction: column; gap: 1.1cqw; min-height: 0; }
+.panel h4 { margin: 0; font-size: 3.2cqw; font-weight: 600; }
+.panel p { margin: 0; font-size: 1.6cqw; color: var(--k-mute); }
+.panel svg { width: 100%; flex: 1; min-height: 0; }
+.seg { display: flex; gap: .8cqw; align-items: center; font-size: 1.6cqw; }
+.seg .btn { font-size: 1.8cqw; padding: .6cqw 1.8cqw; }
+.seg .btn.on { background: var(--k-acc); color: var(--k-acc-ink); }
+/* form + keyboard */
+.form { padding: 1.6cqw 3cqw 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1cqw 2.4cqw; align-content: start; }
+.field { display: flex; flex-direction: column; gap: .3cqw; }
+.field label { font-size: 1.4cqw; color: var(--k-mute); letter-spacing: .06em; text-transform: uppercase; }
+.field .in { background: #0a1013; border: 1px solid var(--k-line); border-radius: .6cqw; padding: .7cqw 1cqw; font-size: 2.2cqw; min-height: 3.6cqw; }
+.field .in.focus { border-color: var(--k-acc); box-shadow: 0 0 0 .2cqw rgba(255,181,71,.25); }
+.field small { font-size: 1.2cqw; color: var(--k-mute); }
+.kbd { position: absolute; left: 0; right: 0; bottom: 0; height: 38%; background: #2a2f33; display: grid; grid-template-rows: repeat(4, 1fr); gap: .5cqw; padding: .8cqw; }
+.kbd div { display: grid; grid-template-columns: repeat(11, 1fr); gap: .5cqw; }
+.kbd i { background: #3d444a; border-radius: .3cqw; }
+.kbd .cap { position: absolute; right: 1.4cqw; top: -2.6cqw; font-size: 1.3cqw; color: var(--k-mute); font-style: normal; background: none; }
+/* summary + history */
+.sum { padding: 1.6cqw 3cqw 2cqw; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: auto 1fr 1fr auto; gap: 1cqw; min-height: 0; }
+.sum .hd { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 1.6cqw; }
+.sum .hd b { font-size: 3.4cqw; }
+.saved { font-size: 1.5cqw; font-weight: 600; color: #0e1417; background: var(--z3); border-radius: .4cqw; padding: .2cqw .8cqw; }
+.zbar { display: flex; height: 2.2cqw; border-radius: .4cqw; overflow: hidden; }
+.zbar i { display: block; }
+.sum .foot { grid-column: 1 / -1; display: flex; gap: 1cqw; justify-content: flex-end; align-items: center; }
+.sum .foot .zw { flex: 1; display: flex; flex-direction: column; gap: .4cqw; }
+.legend { display: flex; gap: 1.4cqw; font-size: 1.3cqw; color: var(--k-mute); }
+.legend i { display: inline-block; width: 1cqw; height: 1cqw; border-radius: .2cqw; margin-right: .4cqw; vertical-align: -.1cqw; }
+@media (max-width: 600px) { h2 { font-size: 1.5rem; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<header class="doc">
+  <div class="eyebrow">Spec · draft 1 · 28 Nov 2026</div>
+  <h1>EX-5 Tablet Console</h1>
+  <p class="lede">A full-screen workout console for the Echelon Connect EX-5, running on a Samsung ATIV Smart PC 500T with Windows 8.1. It replaces the phone as the bike's screen.</p>
+  <div class="meta">
+    <span><b>Tablet</b> Atom Z2760 · 2 GB · 1366×768 touch · Win 8.1 32-bit</span>
+    <span><b>Bike</b> EX-5, resistance 1–32</span>
+    <span><b>Built with</b> C++, Win32, Direct2D</span>
+  </div>
+  <nav class="toc" aria-label="Sections">
+    <a href="#profiles">Profiles</a><a href="#devices">Devices</a><a href="#flow">Workout flow</a><a href="#modes">Modes</a>
+    <a href="#calc">Calculations</a><a href="#history">History</a><a href="#platform">Display &amp; platform</a><a href="#screens">Screens</a>
+    <a href="#later">Not in this version</a><a href="#decisions">Please check</a>
+  </nav>
+</header>
+
+<main>
+<div class="wrap">
+  <div class="note" style="margin-top:2rem"><b>Proven on the tablet.</b> The console test (<code>echelon_test.exe</code>) read cadence and resistance, changed resistance from 1 to 32, and had 0 dropouts during a full ride. Only the bike protocol and the power table come from the phone app. Everything else here is designed fresh.</div>
+
+  <h2 id="profiles">Profiles</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Field</th><th>Rules</th></tr></thead>
+    <tbody>
+      <tr><td>Name</td><td>Required, unique, up to 24 characters.</td></tr>
+      <tr><td>Age</td><td>Optional, 10–99 years. Turns on heart-rate zones and heart-rate programs.</td></tr>
+      <tr><td>Weight</td><td>Optional, 30–200 kg. Turns on calories and routes.</td></tr>
+      <tr><td>Email</td><td>Optional. Stored now, used later for emailing workout summaries.</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>Guest</b> is built in, always listed first, and selected each time the app starts. It can't be edited or deleted, and has no age or weight.</li>
+    <li>Guest workouts are never saved.</li>
+    <li>The profile picker shows names only. Age and weight appear only in the profile form.</li>
+    <li>Other profiles can be added, edited and deleted. Deleting a profile also deletes its workout history, after a confirmation that says how many workouts will go.</li>
+  </ul>
+  <h3>What each feature needs</h3>
+  <p>Features depend on the fields they use, not on whether the profile is Guest. Guest has neither field, so it gets none of these. A named profile without a weight is treated the same way.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Feature</th><th>Needs</th></tr></thead>
+    <tbody>
+      <tr><td>Calories</td><td>Weight</td></tr>
+      <tr><td>Routes mode</td><td>Weight</td></tr>
+      <tr><td>Heart-rate zone</td><td>Age + a connected heart-rate monitor</td></tr>
+      <tr><td>Heart-rate programs</td><td>Age + a connected heart-rate monitor</td></tr>
+      <tr><td>Saved workouts, history</td><td>Any profile except Guest</td></tr>
+    </tbody>
+  </table></div>
+  <p>If a feature is off, the screen says what's missing, for example "Add your weight to the profile to ride routes".</p>
+
+  <h2 id="devices">Devices</h2>
+  <ul>
+    <li><b>Pairing</b> happens once, in PC settings → Bluetooth. Windows 8.1 apps can't pair devices themselves.</li>
+    <li><b>Bike</b>: the app connects at launch and reconnects by itself after a dropout, the same way the console test did. Workouts can't start until the bike is connected.</li>
+    <li><b>Heart-rate monitor</b>: any paired Bluetooth Smart (BLE) monitor that uses the standard heart-rate service. It's optional. If several are paired, the first one that's on is used.</li>
+    <li>The top bar always shows the bike and heart-rate status. If the monitor drops mid-workout, heart rate shows <code>--</code> and the workout continues.</li>
+  </ul>
+
+  <h2 id="flow">Workout flow</h2>
+  <div class="flow">
+    <div><b>Warm-up</b>1:00 at resistance 1. <i>Skip warm-up</i> button.</div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div><b>Main</b>Free ride, preset or route.</div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div><b>Cool-down</b>1:00 at resistance 1. <i>Finish</i> button.</div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div><b>Summary</b>Shows the totals and whether the workout was saved.</div>
+  </div>
+  <ul>
+    <li><b>The main part ends</b> when you tap <i>End</i> (any mode), when the chosen length is reached (presets), or at the route's finish (routes). Free ride only ends with <i>End</i>.</li>
+    <li>Tapping <i>End</i> during warm-up goes straight to the summary. Nothing is saved.</li>
+    <li><b>Pause</b>: the workout pauses by itself 3 seconds after you stop pedalling, and resumes when you start again. The <i>Pause</i> button pauses too, but then only <i>Resume</i> continues. Paused time doesn't count toward duration or averages.</li>
+    <li><b>Saving</b>: a workout is saved if its main part ran for at least 5:00 of pedalling time and the profile isn't Guest. Warm-up and cool-down don't count toward the 5 minutes.</li>
+    <li>Totals and averages cover the whole workout, warm-up and cool-down included. Each saved sample records which phase it's from.</li>
+    <li>The screen stays on while a workout runs.</li>
+  </ul>
+
+  <h2 id="modes">Workout modes</h2>
+  <h3>Free ride</h3>
+  <p>You set resistance from 1 to 32 with the big <i>−</i> and <i>+</i> buttons. If resistance is changed on the bike itself, the screen follows the bike.</p>
+
+  <h3>Presets</h3>
+  <p>Pick a program and a length of 20, 30 or 45 minutes, then start. You can end at any time.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Program</th><th>Type</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Hills</td><td>Resistance</td><td>Repeating climbs: 1-minute steps from 6 up to 16 and back down.</td></tr>
+      <tr><td>Intervals</td><td>Resistance</td><td>2 minutes easy at 6, then 1 minute hard at 18, repeated.</td></tr>
+      <tr><td>Pyramid</td><td>Resistance</td><td>Equal steps from 6 up to 20 by 2, then back down.</td></tr>
+      <tr><td>Fat burn</td><td>Heart rate</td><td>Holds heart rate at 60–70% of max (zone 2).</td></tr>
+      <tr><td>Cardio</td><td>Heart rate</td><td>Holds heart rate at 70–80% of max (zone 3).</td></tr>
+    </tbody>
+  </table></div>
+  <p>The levels are a starting point. They'll be tuned after a few real rides. Patterns are defined per minute, so a longer program repeats more.</p>
+  <p><b>Resistance programs</b>: <i>−</i> and <i>+</i> shift the whole program by one level per tap, shown as an offset like <b>+2</b>. The offset goes from −10 to +10, and every level stays inside 1–32.</p>
+  <p><b>Heart-rate programs</b> steer resistance to keep your heart rate in the target zone:</p>
+  <ul>
+    <li>Every 30 seconds: below the zone, resistance goes up one level. Above the zone, it goes down one. In the zone, it holds. Resistance stays between 1 and 24.</li>
+    <li>If heart rate stays below the zone for 2 minutes with resistance already at 24, or cadence is under 60 rpm: a prompt says <b>"Heart rate below target · pedal faster"</b>.</li>
+    <li>If heart rate is above the zone with resistance already at 1: <b>"Heart rate above target · ease off"</b>.</li>
+    <li>Prompts are only on screen. The workout carries on either way.</li>
+    <li><i>−</i> and <i>+</i> move the target zone by 5 bpm per tap.</li>
+    <li>If the monitor drops out, resistance holds where it is and the screen shows "Heart-rate monitor lost".</li>
+  </ul>
+
+  <h3>Routes</h3>
+  <ul>
+    <li>GPX files go in the <code>Routes</code> folder next to the app, for example copied from a USB stick. The list shows each route's name (from the GPX, or the file name), distance, elevation gain and a small elevation profile.</li>
+    <li>Files without elevation data are greyed out and marked "No elevation data".</li>
+    <li>Needs a profile with a weight.</li>
+    <li>Speed is the bike's own speed (from cadence). Hills don't slow you down; they come through as resistance.</li>
+    <li>The grade is the elevation change over the next 50 m. Resistance changes at most once every 5 seconds, so it doesn't jump around on bumpy GPS data.</li>
+    <li><i>−</i> and <i>+</i> shift resistance by one level per tap, like the resistance programs.</li>
+    <li>The screen shows the elevation profile with your position, the current grade, elevation, and distance left. No map, since map tiles need internet. The finish starts the cool-down.</li>
+  </ul>
+
+  <h2 id="calc">Calculations</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Value</th><th>How</th></tr></thead>
+    <tbody>
+      <tr><td>Speed</td><td><span class="mono">km/h = cadence × 0.375</span>, same as the phone app.</td></tr>
+      <tr><td>Power</td><td>The Echelon power table from the phone app, looked up by cadence and resistance.</td></tr>
+      <tr><td>Distance</td><td>Speed added up over time.</td></tr>
+      <tr><td>Calories</td><td>ACSM leg-cycling equation: <span class="mono">kcal/min = (11.0 × watts + 7 × kg) ÷ 200</span>. Example: 150 W at 75 kg ≈ 10.9 kcal/min.</td></tr>
+      <tr><td>Max heart rate</td><td><span class="mono">220 − age</span></td></tr>
+      <tr><td>Zones</td><td>Z1 50–60% · Z2 60–70% · Z3 70–80% · Z4 80–90% · Z5 90%+ of max. Below 50% shows no zone.</td></tr>
+      <tr><td>Route resistance</td><td>Power needed: <span class="mono">P = m·g·(0.005 + grade)·v + ½·1.2·0.4·v³</span>, with m = rider weight + 10 kg and v = bike speed in m/s. The app picks the lowest level whose table power at the current cadence reaches P, adds the offset, and keeps it in 1–32. Downhill (P ≤ 0) means level 1.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><b>Power-table limit.</b> In the phone app's table, levels 28–32 give the same power. Route resistance therefore tops out at 28 unless the offset pushes it higher. Free ride and the presets can still use the full 1–32.</div>
+
+  <h2 id="history">History and storage</h2>
+  <ul>
+    <li>Everything lives in a <code>Data</code> folder next to the app, in plain-text files: one folder per profile, one file per workout, named by start date and time (for example <code>2026-11-28_18-30.csv</code>).</li>
+    <li><b>Summary</b>: start date and time, mode, program or route name, chosen length, total and moving time, distance, average and max speed, average and max power, average cadence, average and max heart rate, time in each zone, calories, and whether the workout was completed or ended early.</li>
+    <li><b>Samples</b>, one per second: time, phase, cadence, speed, power, resistance, heart rate, distance, plus elevation and grade on routes.</li>
+    <li>The history screen lists the current profile's workouts, newest first. Tap one to see its summary and graphs.</li>
+  </ul>
+
+  <h2 id="platform">Display and platform</h2>
+  <ul>
+    <li>All text, lines and graphs are drawn with Direct2D and DirectWrite, so they're vector and stay sharp at any resolution. Layout sizes come from the window size. It's designed for 1366×768 landscape and works the same at 1920×1080 and up.</li>
+    <li>Touch first: every button is large enough to hit mid-ride, about 12 mm or more.</li>
+    <li>Profile fields use standard Windows text boxes, so the Windows 8.1 touch keyboard appears for them. The form keeps its fields in the top half of the screen so the keyboard doesn't cover them. <b>Risk:</b> check this on the tablet early.</li>
+    <li><b>Console mode</b>: Windows signs in automatically, the app starts at sign-in and runs full screen. To get back to Windows, hold the clock in the top bar for 3 seconds and choose <i>Exit to Windows</i>.</li>
+    <li>One 32-bit .exe, no installer. Data sits next to it.</li>
+    <li>Metric units: km, km/h, kg.</li>
+  </ul>
+</div>
+
+<div class="wrap"><h2 id="screens">Screens</h2>
+<p>These mockups are drawn at the tablet's 1366×768 shape. Numbers are examples. "Alex" is a sample profile, age 38, 75 kg.</p></div>
+
+<div class="wide">
+  <!-- 1 Home -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">EX-5 Console</span><span class="sp"></span><span class="chip"><span class="dot"></span>Bike connected</span><span class="chip"><span class="dot"></span>HR 72</span><span>18:24</span></div>
+      <div class="home">
+        <div class="h-lbl">Who's riding?</div>
+        <div class="profiles">
+          <div class="pf"><b>Guest</b></div>
+          <div class="pf on"><b>Alex</b><span class="ed">Edit</span></div>
+          <div class="pf"><b>Sam</b><span class="ed">Edit</span></div>
+          <div class="pf add"><b>+</b><span>New profile</span></div>
+        </div>
+        <div class="modes">
+          <div class="mode"><svg viewBox="0 0 100 50" aria-hidden="true"><path d="M5 40 H95" stroke="#ffb547" stroke-width="4" fill="none" stroke-linecap="round"/></svg><b>Free ride</b><span>You set the resistance</span></div>
+          <div class="mode"><svg viewBox="0 0 100 50" aria-hidden="true"><path d="M5 42 L20 42 L20 30 L35 30 L35 14 L50 14 L50 30 L65 30 L65 22 L80 22 L80 42 L95 42" stroke="#ffb547" stroke-width="4" fill="none" stroke-linejoin="round"/></svg><b>Presets</b><span>Hills, intervals, heart-rate programs</span></div>
+          <div class="mode"><svg viewBox="0 0 100 50" aria-hidden="true"><path d="M5 42 C20 40 25 20 40 22 S60 8 70 14 S85 36 95 30" stroke="#ffb547" stroke-width="4" fill="none" stroke-linecap="round"/></svg><b>Routes</b><span>Ride a GPX route</span></div>
+          <div class="mode"><svg viewBox="0 0 100 50" aria-hidden="true"><g fill="#ffb547"><rect x="8" y="30" width="12" height="14" rx="2"/><rect x="28" y="18" width="12" height="26" rx="2"/><rect x="48" y="24" width="12" height="20" rx="2"/><rect x="68" y="10" width="12" height="34" rx="2"/></g></svg><b>History</b><span>42 workouts</span></div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>Home</b>Pick who's riding, then a mode. Profile tiles show only the name, never age or weight. The app starts on Guest. For Guest, History is hidden and Routes is greyed out with "Needs a profile with weight". <i>Edit</i> opens the profile form.</figcaption>
+  </figure>
+
+  <!-- 2 Profile edit -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Edit profile</span><span class="sp"></span><span class="btn ghost" style="font-size:1.6cqw;padding:.5cqw 1.6cqw">Delete profile</span><span class="btn ghost" style="font-size:1.6cqw;padding:.5cqw 1.6cqw">Cancel</span><span class="btn acc" style="font-size:1.6cqw;padding:.5cqw 1.8cqw">Save</span></div>
+      <div class="form">
+        <div class="field"><label>Name *</label><div class="in focus">Alex</div></div>
+        <div class="field"><label>Email</label><div class="in k-mute">alex@example.com</div><small>Saved for emailing summaries in a later version.</small></div>
+        <div class="field"><label>Age</label><div class="in">38</div><small>Turns on heart-rate zones and programs.</small></div>
+        <div class="field"><label>Weight (kg)</label><div class="in">75</div><small>Turns on calories and routes.</small></div>
+      </div>
+      <div class="kbd" aria-hidden="true"><i class="cap">Windows touch keyboard</i>
+        <div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div style="grid-template-columns:2fr 1fr 6fr 1fr 2fr"><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+    </div></div>
+    <figcaption><b>Profile form</b>All the fields fit above the touch keyboard. Only the name is required. <i>Delete profile</i> asks to confirm and says how many workouts go with it. Guest has no form.</figcaption>
+  </figure>
+
+  <!-- 3 Presets -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Presets</span><span class="k-mute">Alex</span><span class="sp"></span><span class="chip"><span class="dot"></span>Bike</span><span class="chip"><span class="dot"></span>HR 74</span><span class="btn ghost" style="font-size:1.6cqw;padding:.5cqw 1.6cqw">Back</span></div>
+      <div class="split">
+        <div class="list">
+          <div class="row on"><b>Hills</b><span class="tag">Resistance</span><span>Repeating 10-minute climbs</span></div>
+          <div class="row"><b>Intervals</b><span class="tag">Resistance</span><span>2 min easy · 1 min hard</span></div>
+          <div class="row"><b>Pyramid</b><span class="tag">Resistance</span><span>Up to 20 and back</span></div>
+          <div class="row"><b>Fat burn</b><span class="tag">Heart rate</span><span>Zone 2 · 109–127 bpm</span></div>
+          <div class="row"><b>Cardio</b><span class="tag">Heart rate</span><span>Zone 3 · 127–146 bpm</span></div>
+        </div>
+        <div class="panel">
+          <h4>Hills</h4>
+          <p>Climbs from level 6 to 16 and back, one step per minute. Use − / + during the ride to shift every level.</p>
+          <svg data-chart="hills-preview" viewBox="0 0 1000 220" preserveAspectRatio="none" aria-label="Hills resistance profile, 30 minutes"></svg>
+          <div class="seg"><span class="k-mute">Length</span><span class="btn">20 min</span><span class="btn on">30 min</span><span class="btn">45 min</span><span class="sp" style="flex:1"></span><span class="btn acc" style="font-size:2.4cqw;padding:.8cqw 3.2cqw">Start</span></div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>Preset picker</b>Heart-rate programs show Alex's target range in bpm. Without a monitor, or for a profile without an age, they're greyed out with the reason.</figcaption>
+  </figure>
+
+  <!-- 4 Free ride, warm-up -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Free ride</span><div class="phases"><span class="on">Warm-up</span><span>Main</span><span>Cool-down</span></div><span class="sp"></span><span class="chip"><span class="dot"></span>Bike</span><span class="chip"><span class="dot"></span>HR</span><span>18:26</span></div>
+      <div class="wk">
+        <div class="tile"><span class="lbl">Power</span><span class="big">42<small>W</small></span></div>
+        <div class="tile"><span class="lbl">Cadence</span><span class="big">71<small>rpm</small></span></div>
+        <div class="tile"><span class="lbl">Speed</span><span class="big">26.6<small>km/h</small></span></div>
+        <div class="tile res"><span class="lbl">Resistance</span><span class="big">1</span><span class="offset">Held at 1 in warm-up</span><div class="pm"><span class="btn dis">−</span><span class="btn dis">+</span></div></div>
+        <div class="tile"><span class="lbl">Heart rate</span><span class="big">96<small>bpm</small></span><span class="k-mute" style="font-size:1.4cqw">Below zones</span></div>
+        <div class="tile"><span class="lbl">Distance</span><span class="big md">0.10<small>km</small></span></div>
+        <div class="tile"><span class="lbl">Calories</span><span class="big md">4<small>kcal</small></span></div>
+        <div class="warm"><span class="big">0:38</span><p><b>Warming up</b>Resistance stays at 1 for the first minute.</p><span class="btn acc">Skip warm-up</span></div>
+        <div class="ctl"><span class="btn">Pause</span><span class="btn ghost">End</span></div>
+      </div>
+    </div></div>
+    <figcaption><b>Workout · warm-up</b>Every mode starts this way. The bottom strip counts down the minute and offers <i>Skip warm-up</i>. Cool-down looks the same, with <i>Finish</i> in place of Skip.</figcaption>
+  </figure>
+
+  <!-- 5 Hills main -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Hills · 30 min</span><div class="phases"><span>Warm-up</span><span class="on">Main</span><span>Cool-down</span></div><span class="sp"></span><span class="k-mute">12:41 / 30:00</span><span class="chip"><span class="dot"></span>Bike</span><span class="chip"><span class="dot"></span>HR</span><span>18:39</span></div>
+      <div class="wk">
+        <div class="tile"><span class="lbl">Power</span><span class="big">186<small>W</small></span></div>
+        <div class="tile"><span class="lbl">Cadence</span><span class="big">82<small>rpm</small></span></div>
+        <div class="tile"><span class="lbl">Speed</span><span class="big">30.8<small>km/h</small></span></div>
+        <div class="tile res"><span class="lbl">Resistance</span><span class="big">16</span><span class="offset">Program 14 · offset +2</span><div class="pm"><span class="btn">−</span><span class="btn">+</span></div></div>
+        <div class="tile"><span class="lbl">Heart rate</span><span class="big">148<small>bpm</small></span><span><span class="zone z4">Zone 4</span></span></div>
+        <div class="tile"><span class="lbl">Distance</span><span class="big md">6.42<small>km</small></span></div>
+        <div class="tile"><span class="lbl">Calories</span><span class="big md">241<small>kcal</small></span></div>
+        <div class="chart"><span class="lbl">Program · next step in 0:19</span><svg data-chart="hills-ride" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-label="Program progress"></svg></div>
+        <div class="ctl"><span class="btn">Pause</span><span class="btn ghost">End</span></div>
+      </div>
+    </div></div>
+    <figcaption><b>Workout · resistance preset</b>The program strip shows the levels with the offset applied: done steps in amber, a marker for now. − / + shift the offset. Time shows elapsed / chosen length.</figcaption>
+  </figure>
+
+  <!-- 6 Fat burn with prompt -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Fat burn · 30 min</span><div class="phases"><span>Warm-up</span><span class="on">Main</span><span>Cool-down</span></div><span class="sp"></span><span class="k-mute">09:32 / 30:00</span><span class="chip"><span class="dot"></span>Bike</span><span class="chip"><span class="dot"></span>HR</span><span>18:36</span></div>
+      <div class="banner">Heart rate below target<span>Pedal faster to reach 109–127 bpm</span></div>
+      <div class="wk">
+        <div class="tile"><span class="lbl">Power</span><span class="big">118<small>W</small></span></div>
+        <div class="tile"><span class="lbl">Cadence</span><span class="big">56<small>rpm</small></span></div>
+        <div class="tile"><span class="lbl">Speed</span><span class="big">21.0<small>km/h</small></span></div>
+        <div class="tile res"><span class="lbl">Resistance</span><span class="big">17</span><span class="offset">Set by heart rate</span><div class="pm"><span class="btn">−</span><span class="btn">+</span></div><span class="k-mute" style="font-size:1.3cqw">− / + move target 5 bpm</span></div>
+        <div class="tile"><span class="lbl">Heart rate</span><span class="big">104<small>bpm</small></span><span><span class="zone z1">Zone 1</span> <span class="k-mute" style="font-size:1.4cqw">target Z2</span></span></div>
+        <div class="tile"><span class="lbl">Distance</span><span class="big md">3.61<small>km</small></span></div>
+        <div class="tile"><span class="lbl">Calories</span><span class="big md">128<small>kcal</small></span></div>
+        <div class="chart"><span class="lbl">Heart rate vs target zone</span><svg data-chart="hr-ride" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-label="Heart rate trace against target band"></svg></div>
+        <div class="ctl"><span class="btn">Pause</span><span class="btn ghost">End</span></div>
+      </div>
+    </div></div>
+    <figcaption><b>Workout · heart-rate program</b>The app has been raising resistance, but cadence is under 60 rpm, so the prompt asks you to pedal faster. The prompt only nudges; nothing stops. The strip shows your heart rate against the target band.</figcaption>
+  </figure>
+
+  <!-- 7 Route -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Coastal Hills · 18.4 km</span><div class="phases"><span>Warm-up</span><span class="on">Main</span><span>Cool-down</span></div><span class="sp"></span><span class="k-mute">21:05</span><span class="chip"><span class="dot"></span>Bike</span><span class="chip"><span class="dot"></span>HR</span><span>18:47</span></div>
+      <div class="wk">
+        <div class="tile"><span class="lbl">Power</span><span class="big">212<small>W</small></span></div>
+        <div class="tile"><span class="lbl">Cadence</span><span class="big">78<small>rpm</small></span></div>
+        <div class="tile"><span class="lbl">Grade</span><span class="big">5.2<small>%</small></span></div>
+        <div class="tile res"><span class="lbl">Resistance</span><span class="big">19</span><span class="offset">From terrain · offset 0</span><div class="pm"><span class="btn">−</span><span class="btn">+</span></div></div>
+        <div class="tile"><span class="lbl">Heart rate</span><span class="big">152<small>bpm</small></span><span><span class="zone z4">Zone 4</span></span></div>
+        <div class="tile"><span class="lbl">Distance left</span><span class="big md">10.7<small>km</small></span></div>
+        <div class="tile"><span class="lbl">Elevation</span><span class="big md">146<small>m</small></span></div>
+        <div class="chart"><span class="lbl">Elevation · 7.7 of 18.4 km · +412 m total</span><svg data-chart="route" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-label="Route elevation profile with position"></svg></div>
+        <div class="ctl"><span class="btn">Pause</span><span class="btn ghost">End</span></div>
+      </div>
+    </div></div>
+    <figcaption><b>Workout · route</b>Grade and elevation take the place of speed and calories. Calories still go into the summary. Resistance follows the grade ahead.</figcaption>
+  </figure>
+
+  <!-- 8 Summary -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">Workout complete</span><span class="sp"></span><span>19:02</span></div>
+      <div class="sum">
+        <div class="hd"><b>Hills · 30 min</b><span class="k-mute" style="font-size:1.7cqw">Alex · Sat 28 Nov 2026, 18:25</span><span class="saved">Saved</span></div>
+        <div class="tile"><span class="lbl">Duration</span><span class="big md">32:10</span></div>
+        <div class="tile"><span class="lbl">Distance</span><span class="big md">16.8<small>km</small></span></div>
+        <div class="tile"><span class="lbl">Calories</span><span class="big md">512<small>kcal</small></span></div>
+        <div class="tile"><span class="lbl">Avg cadence</span><span class="big md">79<small>rpm</small></span></div>
+        <div class="tile"><span class="lbl">Avg / max power</span><span class="big md">164<small>/ 312 W</small></span></div>
+        <div class="tile"><span class="lbl">Avg / max HR</span><span class="big md">141<small>/ 168</small></span></div>
+        <div class="tile"><span class="lbl">Avg speed</span><span class="big md">29.6<small>km/h</small></span></div>
+        <div class="tile"><span class="lbl">Ended</span><span class="big md" style="font-size:3cqw">Completed</span></div>
+        <div class="foot">
+          <div class="zw"><span class="lbl">Time in zones</span>
+            <div class="zbar"><i class="z1" style="width:8%"></i><i class="z2" style="width:17%"></i><i class="z3" style="width:38%"></i><i class="z4" style="width:31%"></i><i class="z5" style="width:6%"></i></div>
+            <div class="legend"><span><i class="z1"></i>Z1 2:34</span><span><i class="z2"></i>Z2 5:28</span><span><i class="z3"></i>Z3 12:13</span><span><i class="z4"></i>Z4 9:58</span><span><i class="z5"></i>Z5 1:57</span></div>
+          </div>
+          <span class="btn ghost">View in history</span><span class="btn acc">Done</span>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>Summary</b>Shown after cool-down. A short workout, or any Guest workout, shows "Not saved" with the reason, such as "Under 5 minutes".</figcaption>
+  </figure>
+
+  <!-- 9 History -->
+  <figure class="mock">
+    <div class="tablet"><div class="screen">
+      <div class="bar"><span class="title">History</span><span class="k-mute">Alex · 42 workouts</span><span class="sp"></span><span class="btn ghost" style="font-size:1.6cqw;padding:.5cqw 1.6cqw">Back</span></div>
+      <div class="split">
+        <div class="list">
+          <div class="row on"><b>Hills · 30 min</b><span>32:10</span><span>Sat 28 Nov · 18:25</span><span>16.8 km · 512 kcal</span></div>
+          <div class="row"><b>Free ride</b><span>18:42</span><span>Sat 28 Nov · 07:10</span><span>8.9 km · 251 kcal</span></div>
+          <div class="row"><b>Coastal Hills</b><span>44:03</span><span>Thu 26 Nov · 19:02</span><span>18.4 km · 689 kcal</span></div>
+          <div class="row"><b>Fat burn · 45 min</b><span>47:00</span><span>Tue 24 Nov · 18:15</span><span>19.1 km · 540 kcal</span></div>
+          <div class="row"><b>Intervals · 20 min</b><span>22:05</span><span>Sun 22 Nov · 09:40</span><span>10.2 km · 318 kcal</span></div>
+        </div>
+        <div class="panel">
+          <h4>Hills · 30 min</h4>
+          <p>Sat 28 Nov 2026, 18:25 · 32:10 · 16.8 km · 164 W avg · 141 bpm avg · 512 kcal</p>
+          <svg data-chart="history" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-label="Power and heart rate over the workout"></svg>
+          <div class="legend"><span><i style="background:#ffb547"></i>Power</span><span><i style="background:#ff6159"></i>Heart rate</span><span><i style="background:#26333a"></i>Warm-up / cool-down</span></div>
+        </div>
+      </div>
+    </div></div>
+    <figcaption><b>History</b>Newest first, each with its date and time. The detail view graphs power and heart rate; route workouts also get the elevation profile.</figcaption>
+  </figure>
+</div>
+
+<div class="wrap">
+  <h2 id="later">Not in this version</h2>
+  <ul>
+    <li>Emailing workout summaries. The email field is stored now so it's ready.</li>
+    <li>Export to TCX or Strava.</li>
+    <li>Maps on routes.</li>
+    <li>Pairing from inside the app. Windows 8.1 doesn't allow it.</li>
+    <li>Imperial units.</li>
+  </ul>
+
+  <h2 id="decisions">Please check</h2>
+  <p>These are choices I made that weren't in your list. Tell me any you'd change.</p>
+  <ol class="decide">
+    <li><b>Heart-rate programs</b> adjust resistance every 30 s and stay between levels 1 and 24. The prompt shows after 2 minutes below target at the limit, or whenever cadence is under 60 rpm. − / + move the target by 5 bpm.</li>
+    <li><b>Offset range</b> is −10 to +10, and routes get the same − / + offset as the presets.</li>
+    <li><b>Preset programs</b>: Hills, Intervals, Pyramid, Fat burn, Cardio, with the levels in the table above.</li>
+    <li><b>Totals include warm-up and cool-down</b>, but only the main part counts toward the 5-minute save rule.</li>
+    <li><b>Deleting a profile deletes its history</b>, after a confirmation.</li>
+    <li><b>Single workouts can't be deleted</b> from history in this version.</li>
+    <li><b>The app always starts on Guest</b>, rather than on the last profile used.</li>
+    <li><b>Calories use the ACSM cycling equation</b> (power plus weight), not heart rate.</li>
+    <li><b>Auto-pause</b> starts 3 seconds after cadence hits 0.</li>
+  </ol>
+</div>
+</main>
+
+<script>
+(() => {
+  const NS = "http://www.w3.org/2000/svg";
+  const C = { acc: "#ffb547", line: "#26333a", mute: "#8798a0", fg: "#eef3f4", hr: "#ff6159", z2: "rgba(79,163,255,.22)" };
+  const el = (svg, tag, a) => { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); svg.appendChild(n); return n; };
+  const hills = Array.from({ length: 30 }, (_, i) => [6, 8, 10, 12, 14, 16, 14, 12, 10, 8][i % 10]);
+
+  function bars(svg, levels, h, done, marker) {
+    const w = 1000 / levels.length;
+    levels.forEach((lv, i) => {
+      const bh = (lv / 32) * (h - 6);
+      el(svg, "rect", { x: i * w + 1.5, y: h - bh, width: w - 3, height: bh, rx: 2, fill: i < done ? C.acc : C.line });
+    });
+    if (marker != null) el(svg, "rect", { x: marker * 1000 - 2, y: 0, width: 4, height: h, fill: C.fg });
+  }
+  const q = s => document.querySelector(`svg[data-chart="${s}"]`);
+
+  bars(q("hills-preview"), hills, 220, 0, null);
+  bars(q("hills-ride"), hills.map(l => Math.min(32, l + 2)), 120, 12, 12.7 / 30);
+
+  // HR program: target band 109-127 bpm on a 80-180 axis, trace for the first 9.5 of 30 minutes
+  (() => {
+    const s = q("hr-ride"), y = b => 120 - ((b - 80) / 100) * 120;
+    el(s, "rect", { x: 0, y: y(127), width: 1000, height: y(109) - y(127), fill: C.z2 });
+    const pts = [];
+    for (let m = 0; m <= 9.5; m += 0.25) {
+      const b = m < 1 ? 92 + m * 4 : 96 + 18 * Math.sin(Math.min(m, 6) / 6 * Math.PI / 2) - Math.max(0, m - 6) * 2.6;
+      pts.push(`${(m / 30) * 1000},${y(b)}`);
+    }
+    el(s, "polyline", { points: pts.join(" "), fill: "none", stroke: C.hr, "stroke-width": 3, "vector-effect": "non-scaling-stroke" });
+    el(s, "rect", { x: (9.5 / 30) * 1000 - 2, y: 0, width: 4, height: 120, fill: C.fg });
+  })();
+
+  // Route elevation profile, 7.7 of 18.4 km done
+  (() => {
+    const s = q("route"), n = 120, done = 7.7 / 18.4;
+    const e = Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return 20 + 120 * Math.sin(t * Math.PI) ** 1.4 + 25 * Math.sin(t * 19) + 12 * Math.sin(t * 41); });
+    const lo = Math.min(...e), hi = Math.max(...e), y = v => 116 - ((v - lo) / (hi - lo)) * 104;
+    const pts = e.map((v, i) => `${(i / n) * 1000},${y(v)}`);
+    const k = Math.round(done * n);
+    el(s, "polygon", { points: `0,120 ${pts.join(" ")} 1000,120`, fill: C.line });
+    el(s, "polygon", { points: `0,120 ${pts.slice(0, k + 1).join(" ")} ${(k / n) * 1000},120`, fill: C.acc, opacity: .85 });
+    el(s, "rect", { x: done * 1000 - 2, y: 0, width: 4, height: 120, fill: C.fg });
+  })();
+
+  // History detail: power + HR over 32 min, warm-up and cool-down shaded
+  (() => {
+    const s = q("history"), T = 32, x = m => (m / T) * 1000;
+    el(s, "rect", { x: 0, y: 0, width: x(1), height: 300, fill: C.line, opacity: .6 });
+    el(s, "rect", { x: x(31), y: 0, width: x(1), height: 300, fill: C.line, opacity: .6 });
+    for (let g = 1; g < 4; g++) el(s, "rect", { x: 0, y: g * 75, width: 1000, height: 1, fill: C.line });
+    const pw = [], hr = [];
+    for (let m = 0; m <= T; m += 0.25) {
+      const lvl = m < 1 || m > 31 ? 1 : Math.min(32, hills[Math.floor(m - 1) % 30] + 2);
+      const p = 40 + lvl * 9 + 10 * Math.sin(m * 3.1);
+      const h = 95 + Math.min(m, 10) * 4.5 + lvl * 1.1 - (m > 31 ? (m - 31) * 25 : 0);
+      pw.push(`${x(m)},${300 - (p / 350) * 290}`);
+      hr.push(`${x(m)},${300 - ((h - 60) / 130) * 290}`);
+    }
+    el(s, "polyline", { points: pw.join(" "), fill: "none", stroke: C.acc, "stroke-width": 2.5, "vector-effect": "non-scaling-stroke" });
+    el(s, "polyline", { points: hr.join(" "), fill: "none", stroke: C.hr, "stroke-width": 2.5, "vector-effect": "non-scaling-stroke" });
+  })();
+})();
+</script>
