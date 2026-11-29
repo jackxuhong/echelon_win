@@ -270,6 +270,14 @@ int main() {
         CHECK(all.size() == 1 && all[0].name == L"Alexandra" && all[0].workouts == 2);
         CHECK(deleteProfile(L"Alexandra") && loadProfiles().empty());
         CHECK(!deleteProfile(L"") && !deleteProfile(L".."));
+
+        // Order: oldest first, then by name (any case); no age goes last.
+        const wchar_t* names[] = { L"bea", L"Cal", L"abe", L"Dan", L"Eve" };
+        const int ages[] = { 0, 40, 40, 30, 0 };
+        for (int i = 0; i < 5; i++) { Profile o; o.name = names[i]; o.age = ages[i]; CHECK(saveProfile(o, L"")); }
+        all = loadProfiles();
+        CHECK(all.size() == 5 && all[0].name == L"abe" && all[1].name == L"Cal" && all[2].name == L"Dan" &&
+              all[3].name == L"bea" && all[4].name == L"Eve");
         std::filesystem::remove_all(root);
     }
     {   // auto-update: versions, and GitHub's releases/latest reply (pretty-printed, as the API sends it)

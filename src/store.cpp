@@ -59,7 +59,10 @@ std::vector<Profile> loadProfiles() {
         for (auto& w : fs::directory_iterator(d.path(), ec)) p.workouts += w.path().extension() == L".csv";
         out.push_back(p);
     }
-    std::sort(out.begin(), out.end(), [](const Profile& a, const Profile& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+    // Oldest first, then by name; no age (0) goes last.
+    std::sort(out.begin(), out.end(), [](const Profile& a, const Profile& b) {
+        return a.age != b.age ? a.age > b.age : _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
     return out;
 }
 

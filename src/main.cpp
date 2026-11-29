@@ -76,7 +76,7 @@ static SYSTEMTIME g_start;
 static bool g_sim;
 static HWND g_hwnd;
 
-static const int kMaxProfiles = 5;  // shortcut: one row of tiles; add paging if a household ever needs more
+static const int kMaxProfiles = 12;  // two rows of 7 tiles, with Guest and New profile
 static std::vector<Profile> g_profiles;
 static int g_sel = -1;  // -1 = Guest
 static wstring g_saveNote;
@@ -120,6 +120,9 @@ static Route g_rt;    // the route being ridden
 static int g_routeBase;  // level the road asks for, before the offset; changes at most every 5 s
 static ULONGLONG g_routeAt;
 
+// The bike and heart-rate monitor are connected only while a workout is being picked or ridden, so both can sleep
+// the rest of the time.
+static bool bikeNeeded() { return g_screen == RIDE || g_screen == PRESETS || g_screen == ROUTES; }
 static const Profile* cur() { return g_sel >= 0 ? &g_profiles[g_sel] : nullptr; }
 static wstring curName() { return cur() ? cur()->name : L"Guest"; }
 static void reloadProfiles(wstring select) {  // by value: callers often pass a name from g_profiles itself
@@ -271,6 +274,7 @@ static void topBar(const wstring& title, int phase, float right = W - 27, bool s
     swprintf(hm, 8, L"%02d:%02d", t.wHour, t.wMinute);
     text(hm, rc(x - 120, 0, x, BAR), 36, FG, REG, 2);
     x -= 136;
+    if (!bikeNeeded()) return;  // not connected on purpose: nothing to report
     BikeData b = bikeRead();
     // During a ride the bar is crowded, so the bike chip shrinks to "Bike"; its dot still says connected or not.
     wstring bike = phase >= 0 ? L"Bike" : b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…";
@@ -346,29 +350,31 @@ static int programWant() {
 
 // ---- screens
 static void drawHome() {
-    BikeData b = bikeRead();
     topBar(L"Echelon Console", -1, barButton(B_EXIT, L"Exit"));
     float vx = 27 + textWidth(L"Echelon Console", 36, SEMI) + 16;
     text(L"v" APP_VERSION, rc(vx, 0, vx + 200, BAR), 24, MUTE);
     label(L"WHO'S RIDING?", rc(41, TOP + 4, 600, TOP + 32));
-    int n = (int)g_profiles.size(), tiles = 1 + n + (n < kMaxProfiles);
-    const float gap = 12, top = TOP + 34, bot = top + 106, tw = std::min(220.f, (W - 82 - gap * (tiles - 1)) / tiles);
+    // Tiles: Guest, the profiles, New profile; 7 to a row, wrapping to a second row.
+    const int perRow = 7;
+    int n = (int)g_profiles.size(), tiles = 1 + n + (n < kMaxProfiles), cols = std::min(tiles, perRow);
+    const float gap = 12, th = 106, tw = std::min(220.f, (W - 82 - gap * (cols - 1)) / cols);
+    const float bot = TOP + 34 + (tiles + perRow - 1) / perRow * (th + gap) - gap;
     for (int i = -1; i < tiles - 1; i++) {
-        float x = 41 + (i + 1) * (tw + gap);
-        D2D1_RECT_F r = rc(x, top, x + tw, bot);
+        float x = 41 + (i + 1) % perRow * (tw + gap), y = TOP + 34 + (i + 1) / perRow * (th + gap);
+        D2D1_RECT_F r = rc(x, y, x + tw, y + th);
         if (i == n) {  // New profile
             outline(r, LINE, 14, 2);
             hit(B_NEW, r, 14);
-            text(L"+", rc(r.left, top + 10, r.right, top + 66), 44, MUTE, REG, 1, 1);
-            text(L"New profile", rc(r.left, top + 62, r.right, bot - 10), 20, MUTE, MED, 1, 1);
+            text(L"+", rc(r.left, y + 10, r.right, y + 66), 44, MUTE, REG, 1, 1);
+            text(L"New profile", rc(r.left, y + 62, r.right, r.bottom - 10), 20, MUTE, MED, 1, 1);
             continue;
         }
         fill(r, PANEL, 14);
         hit(B_PROFILE + 1 + i, r, 14);
         if (i == g_sel) outline(r, ACC, 14, 2.5f);
-        text(i < 0 ? L"Guest" : g_profiles[i].name, rc(r.left + 20, top, r.right - 14, i < 0 ? bot : top + 66), 30, FG, SEMI);
+        text(i < 0 ? L"Guest" : g_profiles[i].name, rc(r.left + 20, y, r.right - 14, i < 0 ? r.bottom : y + 66), 30, FG, SEMI);
         if (i >= 0) {
-            D2D1_RECT_F e = rc(r.left, top + 64, r.right, bot);
+            D2D1_RECT_F e = rc(r.left, y + 64, r.right, r.bottom);
             fill(rc(r.left + 16, e.top, r.right - 16, e.top + 1.5f), LINE);
             hit(B_EDIT + i, e, 14);
             text(L"Edit", e, 20, MUTE, MED, 1, 1);
@@ -379,7 +385,7 @@ static void drawHome() {
     std::vector<D2D1_POINT_2F> wave;
     for (int i = 0; i <= 30; i++) wave.push_back({ 5 + 3.0f * i, 36 - 18 * sinf(3.14159f * i / 30 * 1.3f) + 4 * sinf(i * 0.9f) });
     std::vector<Mode> modes = {
-        { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, B_FREE, { { 5, 40 }, { 95, 40 } } },
+        { L"Free ride", L"You set the resistance", true, B_FREE, { { 5, 40 }, { 95, 40 } } },
         { L"Presets", L"Programs of 20 to 45 min", true, B_PRESETS,
           { { 5, 42 }, { 20, 42 }, { 20, 30 }, { 35, 30 }, { 35, 14 }, { 50, 14 }, { 50, 30 }, { 65, 30 }, { 65, 22 }, { 80, 22 }, { 80, 42 }, { 95, 42 } } },
         { L"Routes", cur() && cur()->weight ? L"Ride a GPX route" : L"Needs a profile with weight", cur() && cur()->weight, B_ROUTES, wave },
@@ -392,7 +398,8 @@ static void drawHome() {
         if (!modes[i].enabled) g_alpha = 0.4f;
         fill(r, PANEL, 16);
         if (modes[i].enabled) hit(modes[i].id, r, 16);
-        float iw = std::min(r.right - r.left - 54, 300.f), ix = r.left + 27, iy = r.top + 40;  // icons are drawn in a 100x50 box
+        // Icons are drawn in a 100x50 box, as wide as fits above the name; two rows of profiles make them smaller.
+        float iw = std::min({ r.right - r.left - 54, 300.f, (r.bottom - r.top - 190) * 2 }), ix = r.left + 27, iy = r.top + 40;
         std::vector<D2D1_POINT_2F> p;
         for (auto& q : modes[i].icon) p.push_back({ ix + q.x / 100 * iw, iy + q.y / 100 * iw });
         polyline(p, ACC, 8);
@@ -774,7 +781,7 @@ static void drawPresets() {
     }
     BikeData b = bikeRead();
     wstring why = progBlocked(g_prog);
-    if (why.empty() && !b.connected) why = L"Waiting for the bike…";
+    if (why.empty() && !b.connected) why = L"Connecting to the bike…";
     D2D1_RECT_F go = rc(pn.right - 28 - 240, pn.bottom - 100, pn.right - 28, pn.bottom - 28);
     button(B_START, go, L"Start", ST_ACCENT, why.empty(), 30);
     if (!why.empty()) text(why, rc(go.left - 400, go.top - 40, go.right, go.top - 8), 20, FG, REG, 2);
@@ -825,7 +832,7 @@ static void drawRoutes() {
     else text(L"This file has no elevation data, so it can't set resistance.", c, 22, FG, REG, 1, 1);
     fill(rc(c.left, c.bottom, c.right, c.bottom + 1.5f), LINE);
     BikeData b = bikeRead();
-    wstring why = !r.hasEle ? L"No elevation data" : !b.connected ? L"Waiting for the bike…" : L"";
+    wstring why = !r.hasEle ? L"No elevation data" : !b.connected ? L"Connecting to the bike…" : L"";
     D2D1_RECT_F go = rc(pn.right - 28 - 240, pn.bottom - 100, pn.right - 28, pn.bottom - 28);
     button(B_RIDE_ROUTE, go, L"Start", ST_ACCENT, why.empty(), 30);
     if (!why.empty()) text(why, rc(go.left - 400, go.top - 40, go.right, go.top - 8), 20, FG, REG, 2);
@@ -1119,6 +1126,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ULONGLONG now = GetTickCount64();
         tick((now - last) / 1000.0);
         last = now;
+        bikeConnect(bikeNeeded());
         if (updateState() == Update::Installing) PostQuitMessage(0);  // install.cmd /update is waiting for us to go
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
