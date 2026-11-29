@@ -1,4 +1,4 @@
-﻿// EX-5 Console: full-screen Direct2D workout console for the Echelon EX-5 on Windows 8.1.
+﻿// Echelon Console: full-screen Direct2D workout console for the Echelon EX-5 on Windows 8.1.
 // Everything is drawn in a fixed 1366x768 design space and scaled to the window, so it stays vector-sharp.
 //   --sim             fake a pedalling bike (space bar toggles pedalling)
 //   --window          run in a 1366x768 window instead of full screen
@@ -24,6 +24,7 @@
 #include "bike.h"
 #include "route.h"
 #include "store.h"
+#include "version.h"  // written by build.cmd from VERSION
 #include "workout.h"
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -340,7 +341,9 @@ static int programWant() {
 // ---- screens
 static void drawHome() {
     BikeData b = bikeRead();
-    topBar(L"EX-5 Console", -1, barButton(B_EXIT, L"Exit"));
+    topBar(L"Echelon Console", -1, barButton(B_EXIT, L"Exit"));
+    float vx = 27 + textWidth(L"Echelon Console", 36, SEMI) + 16;
+    text(L"v" APP_VERSION, rc(vx, 0, vx + 200, BAR), 24, MUTE);
     label(L"WHO'S RIDING?", rc(41, TOP + 4, 600, TOP + 32));
     int n = (int)g_profiles.size(), tiles = 1 + n + (n < kMaxProfiles);
     const float gap = 12, top = TOP + 34, bot = top + 106, tw = std::min(220.f, (W - 82 - gap * (tiles - 1)) / tiles);
@@ -395,7 +398,7 @@ static void drawHome() {
         text(modes[i].sub, rc(r.left + 27, r.bottom - 64, r.right - 27, r.bottom - 30), 20, modes[i].enabled ? MUTE : FG);
         g_alpha = a;
     }
-    if (g_confirmExit) dialog(L"Exit EX-5 Console?", L"This closes the app and goes back to Windows.", B_EXIT_NO, B_EXIT_YES, L"Exit", ST_ACCENT);
+    if (g_confirmExit) dialog(L"Exit Echelon Console?", L"This closes the app and goes back to Windows.", B_EXIT_NO, B_EXIT_YES, L"Exit", ST_ACCENT);
 }
 
 static void drawRide() {
@@ -1282,19 +1285,28 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         int i = shotArg;
         return shot(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 1366, i + 4 < argc ? _wtoi(argv[i + 4]) : 768);
     }
+    // One copy only: a second one would fight the first over the bike's Bluetooth connection. Bring the first forward.
+    CreateMutexW(nullptr, TRUE, L"EchelonConsole.single");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND other = FindWindowW(L"EchelonConsole", nullptr)) {
+            ShowWindow(other, SW_RESTORE);
+            SetForegroundWindow(other);
+        }
+        return 0;
+    }
     bikeStart(g_sim);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"EX5Console";
+    wc.lpszClassName = L"EchelonConsole";
     RegisterClassW(&wc);
     RECT r = { 0, 0, 1366, 768 };
     DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN;  // children: the profile form's text boxes
     if (windowed) AdjustWindowRect(&r, style, FALSE);
     else { style = WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN; r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) }; }
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"EX-5 Console", style, windowed ? CW_USEDEFAULT : 0, windowed ? CW_USEDEFAULT : 0,
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"Echelon Console", style, windowed ? CW_USEDEFAULT : 0, windowed ? CW_USEDEFAULT : 0,
                              r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     EnableMouseInPointer(TRUE);  // mouse and touch both arrive as WM_POINTER messages
     SetTimer(g_hwnd, 1, 250, nullptr);

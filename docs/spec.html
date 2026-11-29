@@ -1,4 +1,4 @@
-<title>EX-5 Tablet Console</title>
+<title>Echelon Tablet Console</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -176,7 +176,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
 
 <header class="doc">
   <div class="eyebrow">Spec · draft 1 · 28 Nov 2026</div>
-  <h1>EX-5 Tablet Console</h1>
+  <h1>Echelon Tablet Console</h1>
   <p class="lede">A full-screen workout console for the Echelon Connect EX-5, running on a Samsung ATIV Smart PC 500T with Windows 8.1. It replaces the phone as the bike's screen.</p>
   <div class="meta">
     <span><b>Tablet</b> Atom Z2760 · 2 GB · 1366×768 touch · Win 8.1 32-bit</span>
@@ -318,7 +318,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
     <li>All text, lines and graphs are drawn with Direct2D and DirectWrite, so they're vector and stay sharp at any resolution. Layout sizes come from the window size. It's designed for 1366×768 landscape and works the same at 1920×1080 and up.</li>
     <li>Touch first: every button is large enough to hit mid-ride, about 12 mm or more.</li>
     <li>Profile fields use standard Windows text boxes, so the Windows 8.1 touch keyboard appears for them. The form keeps its fields in the top half of the screen so the keyboard doesn't cover them. <b>Risk:</b> check this on the tablet early.</li>
-    <li><b>Console mode</b>: Windows signs in automatically, the app starts at sign-in and runs full screen. To get back to Windows, hold the clock in the top bar for 3 seconds and choose <i>Exit to Windows</i>.</li>
+    <li><b>Console mode</b>: Windows signs in automatically, the app starts at sign-in and runs full screen. To get back to Windows, tap <i>Exit</i> on the home screen and confirm. <code>console-setup.cmd</code> sets this up; only one copy of the app runs at a time.</li>
     <li>One 32-bit .exe, no installer. Data sits next to it.</li>
     <li>Metric units: km, km/h, kg.</li>
   </ul>
@@ -331,7 +331,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
   <!-- 1 Home -->
   <figure class="mock">
     <div class="tablet"><div class="screen">
-      <div class="bar"><span class="title">EX-5 Console</span><span class="sp"></span><span class="chip"><span class="dot"></span>Bike connected</span><span class="chip"><span class="dot"></span>HR 72</span><span>18:24</span></div>
+      <div class="bar"><span class="title">Echelon Console</span><span class="sp"></span><span class="chip"><span class="dot"></span>Bike connected</span><span class="chip"><span class="dot"></span>HR 72</span><span>18:24</span></div>
       <div class="home">
         <div class="h-lbl">Who's riding?</div>
         <div class="profiles">
