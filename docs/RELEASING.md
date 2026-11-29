@@ -18,18 +18,32 @@ Which part to raise:
 | New features: a new preset, a new screen, a new setting | `minor` | 1.0.1 → 1.1.0 |
 | Changes that need care when upgrading: a new saved-data format, a different Windows version | `major` | 1.1.0 → 2.0.0 |
 
-Don't edit `VERSION` by hand. `bump.cmd` changes it, commits it and tags the commit, so every released version has
-a matching tag.
+Don't edit `VERSION` by hand. `bump.cmd` (which the release workflow runs) changes it, commits it and tags the
+commit, so every released version has a matching tag.
 
 ## Making a release
 
-You need the VS 2022 Build Tools on the PC that builds (C++ x86/x64 tools and a Windows SDK):
+From GitHub, no build PC needed:
+
+1. Merge the pull requests that go into the release.
+2. On the repo's **Actions** tab, pick **release** on the left, then **Run workflow**. Leave the branch on `main`,
+   choose **patch**, **minor** or **major**, and click **Run workflow**.
+3. In a few minutes, the release appears on the **Releases** page with its zip, and with notes listing the merged pull
+   requests. Tablets offer it the next time the app starts.
+
+The workflow (`.github/workflows/release.yml`) runs `bump.cmd` on `main`, pushes the version commit and tag, runs the
+self-checks, builds the zip and publishes the release. If the self-checks fail, nothing is published, but the
+version commit and tag are already pushed; fix the problem and run it again with **patch**.
+
+The zip contains `echelon_console.exe`, `install.cmd`, `uninstall.cmd`, `console-setup.cmd` and `VERSION`.
+
+### From the build PC instead
+
+You need the VS 2022 Build Tools (C++ x86/x64 tools and a Windows SDK):
 
 ```
 winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
-
-Then, on the build PC:
 
 1. Merge the pull request, then get the latest `main`:
    ```
@@ -46,9 +60,7 @@ Then, on the build PC:
    ```
 4. That's it. GitHub Actions (`.github/workflows/build.yml`) sees the tag, runs the self-checks, builds
    `EchelonConsole-<version>.zip` and publishes it on the repo's **Releases** page, with notes listing the merged pull
-   requests. Watch it on the **Actions** tab; it takes a few minutes. Download the zip on the tablet from Releases.
-
-The zip contains `echelon_console.exe`, `install.cmd`, `uninstall.cmd`, `console-setup.cmd` and `VERSION`.
+   requests. Watch it on the **Actions** tab; it takes a few minutes.
 
 ### Continuous integration
 
