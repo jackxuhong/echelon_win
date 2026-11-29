@@ -53,24 +53,30 @@ inline double bikeSpeedKmh(double cadence) { return cadence * 0.375; }
 
 enum class Phase { Warmup, Main, Cooldown, Done };
 
+// One per second of moving time; its index is the time in seconds.
+struct Sample { float cadence, power, distanceM; Phase phase; int resistance; };
+
 struct Workout {
-    static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3;
+    static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3, kMinMainToSave = 300;
 
     Phase phase = Phase::Warmup;
     double phaseLeft = kWarmup;  // seconds left in warm-up or cool-down
     bool manualPause = false, autoPause = false, endedInWarmup = false;
     double stillFor = 0;  // seconds at cadence 0
-    double moving = 0, mainMoving = 0, distanceM = 0, energyJ = 0, cadenceSecs = 0, maxPower = 0;
-    std::vector<float> trace;  // main-part power, one sample per moving second
-    double traceAcc = 0;
+    double elapsed = 0;   // wall time including pauses
+    double moving = 0, mainMoving = 0, distanceM = 0, energyJ = 0, cadenceSecs = 0, maxPower = 0, maxCadence = 0;
+    std::vector<Sample> samples;
+    double sampleAcc = 0;
 
     bool paused() const { return manualPause || autoPause; }
+    bool worthSaving() const { return !endedInWarmup && mainMoving >= kMinMainToSave; }
     double avgPower() const { return moving > 0 ? energyJ / moving : 0; }
     double avgCadence() const { return moving > 0 ? cadenceSecs / moving : 0; }
     double avgSpeedKmh() const { return moving > 0 ? distanceM / moving * 3.6 : 0; }
 
-    void tick(double dt, double cadence, double power) {
+    void tick(double dt, double cadence, double power, int resistance = 0) {
         if (phase == Phase::Done) return;
+        elapsed += dt;
         stillFor = cadence > 0 ? 0 : stillFor + dt;
         autoPause = stillFor >= kAutoPause;
         if (paused()) return;
@@ -79,9 +85,11 @@ struct Workout {
         energyJ += power * dt;
         cadenceSecs += cadence * dt;
         maxPower = std::max(maxPower, power);
+        maxCadence = std::max(maxCadence, cadence);
+        for (sampleAcc += dt; sampleAcc >= 1; sampleAcc -= 1)
+            samples.push_back({ (float)cadence, (float)power, (float)distanceM, phase, resistance });
         if (phase == Phase::Main) {
             mainMoving += dt;
-            for (traceAcc += dt; traceAcc >= 1; traceAcc -= 1) trace.push_back((float)power);
         } else if ((phaseLeft -= dt) <= 0) {
             next();
         }
