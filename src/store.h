@@ -18,6 +18,7 @@ struct Saved {
     SYSTEMTIME start = {};
     std::wstring mode;
     double total = 0, moving = 0, distanceM = 0, avgSpeed = 0, maxSpeed = 0, avgPower = 0, maxPower = 0, avgCadence = 0;
+    double kcal = 0, avgHr = 0, maxHr = 0, zoneSecs[6] = {};  // 0 = not recorded
 };
 
 void storeInit(const std::wstring& dataDir);
