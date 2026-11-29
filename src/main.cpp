@@ -2,9 +2,11 @@
 // Everything is drawn in a fixed 1366x768 design space and scaled to the window, so it stays vector-sharp.
 //   --sim             fake a pedalling bike (space bar toggles pedalling)
 //   --window          run in a 1366x768 window instead of full screen
-//   --shot NAME FILE [W H]  draw one screen to a PNG and exit (home, home-nobike, warmup, main, paused, cooldown, summary)
+//   --data DIR        keep profiles and workouts in DIR instead of Data\ next to the exe
+//   --shot NAME FILE [W H]  draw one screen to a PNG and exit. NAME: home, home-nobike, home-profiles, form,
+//                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history
+//                     (the profile ones add sample profiles to an empty data folder)
 #define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
@@ -16,8 +18,10 @@
 #include <string>
 #include <vector>
 #include "bike.h"
+#include "store.h"
 #include "workout.h"
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
 #pragma comment(lib, "windowscodecs.lib")
@@ -31,6 +35,7 @@ using std::wstring;
 enum : UINT32 { BG = 0x0E1417, PANEL = 0x172127, LINE = 0x26333A, FG = 0xEEF3F4, MUTE = 0x8798A0,
                 ACC = 0xFFB547, ACC_INK = 0x241703, OK = 0x5FD38D, BAD = 0xFF6159 };
 static const float W = 1366, H = 768;
+static const DWRITE_FONT_WEIGHT REG = DWRITE_FONT_WEIGHT_NORMAL, MED = DWRITE_FONT_WEIGHT_MEDIUM, SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
 // ---- Direct2D state
 static ComPtr<ID2D1Factory> g_d2d;
@@ -43,8 +48,12 @@ static std::map<unsigned long long, ComPtr<IDWriteTextFormat>> g_fmts;
 static float g_alpha = 1, g_scale = 1, g_ox = 0, g_oy = 0;
 
 // ---- app state
-enum Screen { HOME, RIDE, SUMMARY };
-enum Btn { B_NONE, B_EXIT, B_FREE, B_SKIP, B_PAUSE, B_END, B_MINUS, B_PLUS, B_DONE };
+enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY };
+enum Btn { B_NONE, B_EXIT, B_FREE, B_SKIP, B_PAUSE, B_END, B_MINUS, B_PLUS, B_DONE, B_NEW, B_HISTORY, B_SAVE, B_CANCEL,
+           B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK,
+           B_PROFILE = 100,  // + 0 for Guest, + 1 + index for a profile
+           B_EDIT = 200,     // + profile index
+           B_ROW = 1000 };   // + history row
 struct Hit { D2D1_RECT_F r; int id; };
 static std::vector<Hit> g_hits;
 static int g_pressed = B_NONE;
@@ -52,6 +61,38 @@ static Screen g_screen = HOME;
 static Workout g_wk;
 static SYSTEMTIME g_start;
 static bool g_sim;
+static HWND g_hwnd;
+
+static const int kMaxProfiles = 5;  // shortcut: one row of tiles; add paging if a household ever needs more
+static std::vector<Profile> g_profiles;
+static int g_sel = -1;  // -1 = Guest
+static wstring g_saveNote;
+static bool g_saved;
+
+// profile form
+static int g_editing;  // profile index, -1 for a new one
+static HWND g_edits[4];  // name, email, age, weight
+static HFONT g_editFont;
+static HBRUSH g_panelBrush;
+static wstring g_formErr;
+static int g_formErrField = -1;
+static bool g_confirm;
+
+// history
+static std::vector<Saved> g_hist;
+static std::vector<Sample> g_histSamples;
+static int g_histSel = -1;
+static float g_scroll, g_scrollMax, g_dragY, g_dragScroll;
+static bool g_dragging;
+
+static const Profile* cur() { return g_sel >= 0 ? &g_profiles[g_sel] : nullptr; }
+static wstring curName() { return cur() ? cur()->name : L"Guest"; }
+static void reloadProfiles(wstring select) {  // by value: callers often pass a name from g_profiles itself
+    g_profiles = loadProfiles();
+    g_sel = -1;
+    for (int i = 0; i < (int)g_profiles.size(); i++)
+        if (g_profiles[i].name == select) g_sel = i;
+}
 
 // ---- drawing helpers
 static D2D1_RECT_F rc(float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); }
@@ -67,11 +108,15 @@ static IDWriteTextFormat* fmt(float size, DWRITE_FONT_WEIGHT w, int align, int v
         f->SetTextAlignment(align == 0 ? DWRITE_TEXT_ALIGNMENT_LEADING : align == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_TRAILING);
         f->SetParagraphAlignment(valign == 0 ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : valign == 1 ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER : DWRITE_PARAGRAPH_ALIGNMENT_FAR);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TRIMMING trim = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };  // long names end in "…"
+        ComPtr<IDWriteInlineObject> dots;
+        g_dw->CreateEllipsisTrimmingSign(f.Get(), &dots);
+        f->SetTrimming(&trim, dots.Get());
     }
     return f.Get();
 }
 // align: 0 left, 1 centre, 2 right; valign: 0 top, 1 centre, 2 bottom
-static void text(const wstring& s, D2D1_RECT_F r, float size, UINT32 c, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL, int align = 0, int valign = 1) {
+static void text(const wstring& s, D2D1_RECT_F r, float size, UINT32 c, DWRITE_FONT_WEIGHT w = REG, int align = 0, int valign = 1) {
     R->DrawText(s.c_str(), (UINT32)s.size(), fmt(size, w, align, valign), r, br(c));
 }
 static float textWidth(const wstring& s, float size, DWRITE_FONT_WEIGHT w) {
@@ -85,11 +130,11 @@ static float textWidth(const wstring& s, float size, DWRITE_FONT_WEIGHT w) {
 static void value(const wstring& v, const wstring& unit, D2D1_RECT_F r, float size, int align = 0) {
     wstring s = unit.empty() ? v : v + L" " + unit;
     ComPtr<IDWriteTextLayout> l;
-    g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), fmt(size, DWRITE_FONT_WEIGHT_SEMI_BOLD, align, 2), r.right - r.left, r.bottom - r.top, &l);
+    g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), fmt(size, SEMI, align, 2), r.right - r.left, r.bottom - r.top, &l);
     if (!unit.empty()) {
         DWRITE_TEXT_RANGE u = { (UINT32)v.size(), (UINT32)(s.size() - v.size()) };
         l->SetFontSize(size * 0.3f, u);
-        l->SetFontWeight(DWRITE_FONT_WEIGHT_MEDIUM, u);
+        l->SetFontWeight(MED, u);
         g_br2->SetColor(D2D1::ColorF(MUTE, g_alpha));
         l->SetDrawingEffect(g_br2.Get(), u);
     }
@@ -115,91 +160,137 @@ static wstring clock(double secs) {
     else swprintf(b, 32, L"%d:%02d", t / 60, t % 60);
     return b;
 }
+// "Sat 28 Nov · 18:25", or with the year "Sat 28 Nov 2026, 18:25"
+static wstring when(const SYSTEMTIME& t, bool year) {
+    wchar_t d[64], tm[16];
+    GetDateFormatW(LOCALE_USER_DEFAULT, 0, &t, year ? L"ddd d MMM yyyy" : L"ddd d MMM", d, 64);
+    GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &t, L"HH':'mm", tm, 16);
+    return wstring(d) + (year ? L", " : L" · ") + tm;
+}
+static wstring workoutCount(size_t n) { return n == 0 ? L"No workouts yet" : n == 1 ? L"1 workout" : std::to_wstring(n) + L" workouts"; }
 
-enum { ST_NORMAL, ST_ACCENT, ST_GHOST };
+// Registers a touch target and lightens it while pressed.
+static void hit(int id, D2D1_RECT_F r, float rad) {
+    g_hits.push_back({ r, id });
+    if (g_pressed == id) { g_br->SetColor(D2D1::ColorF(0xFFFFFF, 0.1f)); R->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), g_br.Get()); }
+}
+
+enum { ST_NORMAL, ST_ACCENT, ST_GHOST, ST_DANGER };
 static void button(int id, D2D1_RECT_F r, const wstring& label, int style, bool enabled = true, float size = 26) {
-    if (enabled) g_hits.push_back({ r, id });
     float a = g_alpha;
     if (!enabled) g_alpha = a * 0.35f;
     if (style == ST_GHOST) outline(r, LINE, 11, 2);
-    else fill(r, style == ST_ACCENT ? ACC : LINE, 11);
-    if (enabled && g_pressed == id) { g_br->SetColor(D2D1::ColorF(0xFFFFFF, 0.12f)); R->FillRoundedRectangle(D2D1::RoundedRect(r, 11, 11), g_br.Get()); }
-    text(label, r, size, style == ST_ACCENT ? ACC_INK : FG, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1, 1);
+    else fill(r, style == ST_ACCENT ? ACC : style == ST_DANGER ? BAD : LINE, 11);
+    if (enabled) hit(id, r, 11);
+    text(label, r, size, style == ST_ACCENT || style == ST_DANGER ? ACC_INK : FG, SEMI, 1, 1);
     g_alpha = a;
 }
-static void label(const wstring& s, D2D1_RECT_F r, UINT32 c = MUTE) { text(s, r, 18, c, DWRITE_FONT_WEIGHT_MEDIUM, 0, 0); }
+static void label(const wstring& s, D2D1_RECT_F r, UINT32 c = MUTE) { text(s, r, 18, c, MED, 0, 0); }
 static void tile(D2D1_RECT_F r, const wstring& name, const wstring& v, const wstring& unit, float size = 87) {
     fill(r, PANEL, 11);
     label(name, rc(r.left + 19, r.top + 14, r.right - 19, r.top + 40));
     value(v, unit, rc(r.left + 19, r.top + 40, r.right - 19, r.bottom - 10), size);
 }
+static void badge(const wstring& s, float x, float y, UINT32 bg, UINT32 fg) {
+    float w = textWidth(s, 19, SEMI) + 28;
+    fill(rc(x, y, x + w, y + 32), bg, 5);
+    text(s, rc(x, y, x + w, y + 32), 19, fg, SEMI, 1, 1);
+}
 
-// Top bar: title, optional phase pills, then right-aligned [extra] [bike chip] [clock] [Exit].
-static void topBar(const wstring& title, int phase, bool exitButton) {
+// Top bar: title, optional phase pills, then the bike chip and clock ending at `right`. Callers put their own
+// buttons to the right of that.
+static void topBar(const wstring& title, int phase, float right = W - 27, bool status = true) {
     fill(rc(0, 59, W, 60), LINE);
-    text(title, rc(27, 0, 700, 60), 26, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    text(title, rc(27, 0, 700, 60), 26, FG, SEMI);
     if (phase >= 0) {
         const wchar_t* names[] = { L"Warm-up", L"Main", L"Cool-down" };
-        float x = 27 + textWidth(title, 26, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 24;
+        float x = 27 + textWidth(title, 26, SEMI) + 24;
         for (int i = 0; i < 3; i++) {
-            float w = textWidth(names[i], 19, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 24;
+            float w = textWidth(names[i], 19, SEMI) + 24;
             fill(rc(x, 15, x + w, 45), i == phase ? ACC : PANEL, 5);
-            text(names[i], rc(x, 15, x + w, 45), 19, i == phase ? ACC_INK : MUTE, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1, 1);
+            text(names[i], rc(x, 15, x + w, 45), 19, i == phase ? ACC_INK : MUTE, SEMI, 1, 1);
             x += w + 6;
         }
     }
-    float x = W - 27;
-    if (exitButton) { button(B_EXIT, rc(x - 100, 10, x, 50), L"Exit", ST_GHOST, true, 21); x -= 120; }
+    if (!status) return;
+    float x = right;
     SYSTEMTIME t;
     GetLocalTime(&t);
     wchar_t hm[8];
     swprintf(hm, 8, L"%02d:%02d", t.wHour, t.wMinute);
-    text(hm, rc(x - 80, 0, x, 60), 22, FG, DWRITE_FONT_WEIGHT_NORMAL, 2);
+    text(hm, rc(x - 80, 0, x, 60), 22, FG, REG, 2);
     x -= 100;
     BikeData b = bikeRead();
     wstring s = b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…";
-    float w = textWidth(s, 20, DWRITE_FONT_WEIGHT_NORMAL) + 56;
+    float w = textWidth(s, 20, REG) + 56;
     D2D1_RECT_F chip = rc(x - w, 13, x, 47);
     fill(chip, PANEL, 17);
     outline(chip, LINE, 17, 1.5f);
     R->FillEllipse(D2D1::Ellipse(D2D1::Point2F(chip.left + 21, 30), 6, 6), br(b.connected ? OK : BAD));
     text(s, rc(chip.left + 36, 13, chip.right, 47), 20, FG);
 }
+// A button at the right end of the top bar; returns where the status should end.
+static float barButton(int id, const wstring& s, int style = ST_GHOST) {
+    float w = textWidth(s, 21, SEMI) + 48;
+    button(id, rc(W - 27 - w, 10, W - 27, 50), s, style, true, 21);
+    return W - 27 - w - 20;
+}
 
 // ---- screens
 static void drawHome() {
     BikeData b = bikeRead();
-    topBar(L"EX-5 Console", -1, true);
+    topBar(L"EX-5 Console", -1, barButton(B_EXIT, L"Exit"));
     label(L"WHO'S RIDING?", rc(41, 82, 600, 110));
-    D2D1_RECT_F guest = rc(41, 112, 261, 196);
-    fill(guest, PANEL, 14);
-    outline(guest, ACC, 14, 2.5f);
-    text(L"Guest", rc(guest.left + 24, guest.top, guest.right, guest.bottom), 34, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    int n = (int)g_profiles.size(), tiles = 1 + n + (n < kMaxProfiles);
+    const float gap = 12, top = 112, bot = 222, tw = std::min(220.f, (W - 82 - gap * (tiles - 1)) / tiles);
+    for (int i = -1; i < tiles - 1; i++) {
+        float x = 41 + (i + 1) * (tw + gap);
+        D2D1_RECT_F r = rc(x, top, x + tw, bot);
+        if (i == n) {  // New profile
+            outline(r, LINE, 14, 2);
+            hit(B_NEW, r, 14);
+            text(L"+", rc(r.left, top + 10, r.right, top + 66), 44, MUTE, REG, 1, 1);
+            text(L"New profile", rc(r.left, top + 62, r.right, bot - 10), 20, MUTE, MED, 1, 1);
+            continue;
+        }
+        fill(r, PANEL, 14);
+        hit(B_PROFILE + 1 + i, r, 14);
+        if (i == g_sel) outline(r, ACC, 14, 2.5f);
+        text(i < 0 ? L"Guest" : g_profiles[i].name, rc(r.left + 20, top, r.right - 14, i < 0 ? bot : top + 66), 30, FG, SEMI);
+        if (i >= 0) {
+            D2D1_RECT_F e = rc(r.left, top + 64, r.right, bot);
+            fill(rc(r.left + 16, e.top, r.right - 16, e.top + 1.5f), LINE);
+            hit(B_EDIT + i, e, 14);
+            text(L"Edit", e, 20, MUTE, MED, 1, 1);
+        }
+    }
 
-    struct Mode { const wchar_t* name; const wchar_t* sub; bool enabled; std::vector<D2D1_POINT_2F> icon; };
+    struct Mode { const wchar_t* name; wstring sub; bool enabled; int id; std::vector<D2D1_POINT_2F> icon; };
     std::vector<D2D1_POINT_2F> wave;
     for (int i = 0; i <= 30; i++) wave.push_back({ 5 + 3.0f * i, 36 - 18 * sinf(3.14159f * i / 30 * 1.3f) + 4 * sinf(i * 0.9f) });
-    Mode modes[] = {
-        { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, { { 5, 40 }, { 95, 40 } } },
-        { L"Presets", L"Coming in a later step", false,
+    std::vector<Mode> modes = {
+        { L"Free ride", b.connected ? L"You set the resistance" : L"Waiting for the bike…", b.connected, B_FREE, { { 5, 40 }, { 95, 40 } } },
+        { L"Presets", L"Coming in a later step", false, B_NONE,
           { { 5, 42 }, { 20, 42 }, { 20, 30 }, { 35, 30 }, { 35, 14 }, { 50, 14 }, { 50, 30 }, { 65, 30 }, { 65, 22 }, { 80, 22 }, { 80, 42 }, { 95, 42 } } },
-        { L"Routes", L"Needs a profile with weight", false, wave },
+        { L"Routes", cur() && cur()->weight ? L"Coming in a later step" : L"Needs a profile with weight", false, B_NONE, wave },
     };
-    float gap = 19, w = (W - 82 - 2 * gap) / 3;
-    for (int i = 0; i < 3; i++) {
-        D2D1_RECT_F r = rc(41 + i * (w + gap), 228, 41 + i * (w + gap) + w, 727);
+    if (cur()) modes.push_back({ L"History", workoutCount(cur()->workouts), true, B_HISTORY, {} });
+    float mgap = 19, w = (W - 82 - (modes.size() - 1) * mgap) / modes.size();
+    for (size_t i = 0; i < modes.size(); i++) {
+        D2D1_RECT_F r = rc(41 + i * (w + mgap), 244, 41 + i * (w + mgap) + w, 727);
         float a = g_alpha;
         if (!modes[i].enabled) g_alpha = 0.4f;
         fill(r, PANEL, 16);
-        if (modes[i].enabled) {
-            g_hits.push_back({ r, B_FREE });
-            if (g_pressed == B_FREE) { g_br->SetColor(D2D1::ColorF(0xFFFFFF, 0.08f)); R->FillRoundedRectangle(D2D1::RoundedRect(r, 16, 16), g_br.Get()); }
-        }
-        float iw = r.right - r.left - 54, ix = r.left + 27, iy = r.top + 40;  // icons are drawn in a 100x50 box
+        if (modes[i].enabled) hit(modes[i].id, r, 16);
+        float iw = std::min(r.right - r.left - 54, 300.f), ix = r.left + 27, iy = r.top + 40;  // icons are drawn in a 100x50 box
         std::vector<D2D1_POINT_2F> p;
         for (auto& q : modes[i].icon) p.push_back({ ix + q.x / 100 * iw, iy + q.y / 100 * iw });
         polyline(p, ACC, 8);
-        text(modes[i].name, rc(r.left + 27, r.bottom - 124, r.right - 27, r.bottom - 66), 46, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        if (modes[i].icon.empty()) {  // History: bars
+            const float bars[4][2] = { { 8, 30 }, { 28, 18 }, { 48, 24 }, { 68, 10 } };
+            for (auto& q : bars) fill(rc(ix + q[0] / 100 * iw, iy + q[1] / 100 * iw, ix + (q[0] + 12) / 100 * iw, iy + 0.44f * iw), ACC, 3);
+        }
+        text(modes[i].name, rc(r.left + 27, r.bottom - 124, r.right - 27, r.bottom - 66), 46, FG, SEMI);
         text(modes[i].sub, rc(r.left + 27, r.bottom - 64, r.right - 27, r.bottom - 30), 20, modes[i].enabled ? MUTE : FG);
         g_alpha = a;
     }
@@ -208,7 +299,7 @@ static void drawHome() {
 static void drawRide() {
     BikeData b = bikeRead();
     bool warm = g_wk.phase == Phase::Warmup, cool = g_wk.phase == Phase::Cooldown;
-    topBar(L"Free ride", (int)g_wk.phase, false);
+    topBar(L"Free ride", (int)g_wk.phase);
 
     const float L = 27, T = 76, Rr = W - 27, B = H - 22, gap = 14, side = 246, strip = 191;
     float cw = (Rr - L - side - 3 * gap) / 3, rh = (B - T - strip - 2 * gap) / 2;
@@ -224,8 +315,8 @@ static void drawRide() {
     D2D1_RECT_F res = rc(Rr - side, T, Rr, T + 2 * rh + gap);
     fill(res, PANEL, 11);
     label(L"RESISTANCE", rc(res.left + 19, res.top + 14, res.right, res.top + 40));
-    text(b.resistance ? num(b.resistance) : L"--", rc(res.left, res.top + 60, res.right, res.top + 240), 110, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1, 1);
-    text(warm || cool ? L"Held at 1" : L"of 32", rc(res.left, res.top + 240, res.right, res.top + 280), 22, warm || cool ? ACC : MUTE, DWRITE_FONT_WEIGHT_MEDIUM, 1, 1);
+    text(b.resistance ? num(b.resistance) : L"--", rc(res.left, res.top + 60, res.right, res.top + 240), 110, FG, SEMI, 1, 1);
+    text(warm || cool ? L"Held at 1" : L"of 32", rc(res.left, res.top + 240, res.right, res.top + 280), 22, warm || cool ? ACC : MUTE, MED, 1, 1);
     bool canAdjust = g_wk.phase == Phase::Main && b.connected;
     float bw = (side - 19 * 2 - 12) / 2;
     button(B_MINUS, rc(res.left + 19, res.bottom - 110, res.left + 19 + bw, res.bottom - 19), L"−", ST_NORMAL, canAdjust && b.resistance > 1, 60);
@@ -237,8 +328,8 @@ static void drawRide() {
     if (warm || cool) {
         fill(st, PANEL, 11);
         outline(st, ACC, 11, 2.5f);
-        text(clock(std::ceil(g_wk.phaseLeft)), rc(st.left + 32, st.top, st.left + 260, st.bottom), 87, ACC, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        text(warm ? L"Warming up" : L"Cooling down", rc(st.left + 270, st.top + 46, st.right - 300, st.top + 92), 33, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        text(clock(std::ceil(g_wk.phaseLeft)), rc(st.left + 32, st.top, st.left + 260, st.bottom), 87, ACC, SEMI);
+        text(warm ? L"Warming up" : L"Cooling down", rc(st.left + 270, st.top + 46, st.right - 300, st.top + 92), 33, FG, SEMI);
         text(g_wk.paused() ? pauseMsg : warm ? L"Resistance stays at 1 for the first minute." : L"Resistance stays at 1. Tap Finish when you're done.",
              rc(st.left + 270, st.top + 96, st.right - 300, st.top + 140), 22, g_wk.paused() ? ACC : MUTE);
         button(B_SKIP, rc(st.right - 280, st.top + 58, st.right - 32, st.bottom - 58), warm ? L"Skip warm-up" : L"Finish", ST_ACCENT);
@@ -246,16 +337,19 @@ static void drawRide() {
         fill(st, PANEL, 11);
         label(L"POWER · LAST 10 MINUTES", rc(st.left + 19, st.top + 14, st.right, st.top + 40));
         D2D1_RECT_F plot = rc(st.left + 19, st.top + 48, st.right - 19, st.bottom - 16);
-        size_t n = std::min<size_t>(g_wk.trace.size(), 600), first = g_wk.trace.size() - n;
+        const auto& sm = g_wk.samples;
+        size_t first = sm.size();
+        while (first > 0 && sm.size() - first < 600 && sm[first - 1].phase == Phase::Main) first--;
+        size_t n = sm.size() - first;
         float top = 150;
-        for (size_t i = first; i < g_wk.trace.size(); i++) top = std::max(top, g_wk.trace[i] * 1.15f);
+        for (size_t i = first; i < sm.size(); i++) top = std::max(top, sm[i].power * 1.15f);
         std::vector<D2D1_POINT_2F> p;
         for (size_t i = 0; i < n; i++)
-            p.push_back({ plot.right - (n - 1 - i) * (plot.right - plot.left) / 599, plot.bottom - g_wk.trace[first + i] / top * (plot.bottom - plot.top) });
+            p.push_back({ plot.right - (n - 1 - i) * (plot.right - plot.left) / 599, plot.bottom - sm[first + i].power / top * (plot.bottom - plot.top) });
         polyline(p, ACC, 3);
         if (g_wk.paused()) {
             fill(rc(st.left + 1, st.top + 1, st.right - 1, st.bottom - 1), PANEL, 11);
-            text(pauseMsg, st, 33, ACC, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1, 1);
+            text(pauseMsg, st, 33, ACC, SEMI, 1, 1);
         }
     }
     float ch = (strip - 12) / 2;
@@ -264,19 +358,13 @@ static void drawRide() {
 }
 
 static void drawSummary() {
-    topBar(g_wk.endedInWarmup ? L"Workout ended" : L"Workout complete", -1, false);
-    text(L"Free ride", rc(41, 76, 400, 140), 44, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD, 0, 1);
-    wchar_t date[64], tm[16];
-    GetDateFormatW(LOCALE_USER_DEFAULT, 0, &g_start, L"ddd d MMM yyyy", date, 64);
-    GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &g_start, L"HH':'mm", tm, 16);
-    float x = 41 + textWidth(L"Free ride", 44, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 24;
-    wstring when = wstring(L"Guest · ") + date + L", " + tm;
-    text(when, rc(x, 76, x + 500, 140), 23, MUTE);
-    x += textWidth(when, 23, DWRITE_FONT_WEIGHT_NORMAL) + 24;
-    const wchar_t* why = g_wk.endedInWarmup ? L"Not saved · ended during warm-up" : L"Not saved · Guest workouts aren't saved";
-    float bw = textWidth(why, 19, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 28;
-    fill(rc(x, 92, x + bw, 124), LINE, 5);
-    text(why, rc(x, 92, x + bw, 124), 19, FG, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1, 1);
+    topBar(g_wk.endedInWarmup ? L"Workout ended" : L"Workout complete", -1);
+    text(L"Free ride", rc(41, 76, 400, 140), 44, FG, SEMI, 0, 1);
+    float x = 41 + textWidth(L"Free ride", 44, SEMI) + 24;
+    wstring w = curName() + L" · " + when(g_start, true);
+    text(w, rc(x, 76, x + 600, 140), 23, MUTE);
+    x += textWidth(w, 23, REG) + 24;
+    badge(g_saveNote, x, 92, g_saved ? OK : LINE, g_saved ? ACC_INK : FG);
 
     const float gap = 14, top = 156, bot = 642, cw = (W - 82 - 2 * gap) / 3, rh = (bot - top - gap) / 2;
     auto cell = [&](int c, int r) { return rc(41 + c * (cw + gap), top + r * (rh + gap), 41 + c * (cw + gap) + cw, top + r * (rh + gap) + rh); };
@@ -286,28 +374,237 @@ static void drawSummary() {
     tile(cell(0, 1), L"AVG CADENCE", num(g_wk.avgCadence()), L"rpm", 72);
     tile(cell(1, 1), L"AVG POWER", num(g_wk.avgPower()), L"W", 72);
     tile(cell(2, 1), L"MAX POWER", num(g_wk.maxPower), L"W", 72);
+    if (g_saved) button(B_VIEW, rc(W - 41 - 240 - 20 - 300, 664, W - 41 - 260, 740), L"View in history", ST_GHOST, true, 26);
     button(B_DONE, rc(W - 41 - 240, 664, W - 41, 740), L"Done", ST_ACCENT, true, 30);
 }
 
+// Profile form. The text boxes are real Windows edit controls (so the touch keyboard works) placed over these boxes.
+// Everything sits in the top half so the touch keyboard doesn't cover it.
+static D2D1_RECT_F fieldBox(int i) { float x = i % 2 ? 703.f : 41.f, y = i < 2 ? 112.f : 262.f; return rc(x, y, x + 622, y + 64); }
+static void drawForm() {
+    topBar(g_editing >= 0 ? L"Edit profile" : L"New profile", -1, 0, false);
+    float x = W - 27;
+    button(B_SAVE, rc(x - 130, 10, x, 50), L"Save", ST_ACCENT, true, 21);
+    button(B_CANCEL, rc(x - 272, 10, x - 142, 50), L"Cancel", ST_GHOST, true, 21);
+    if (g_editing >= 0) button(B_DELETE, rc(x - 484, 10, x - 284, 50), L"Delete profile", ST_GHOST, true, 21);
+    static const wchar_t* names[] = { L"Name *", L"Email", L"Age", L"Weight (kg)" };
+    static const wchar_t* hints[] = { L"Up to 24 characters", L"Saved for emailing summaries in a later version.",
+                                      L"Turns on heart-rate zones and programs.", L"Turns on calories and routes." };
+    HWND focus = GetFocus();
+    for (int i = 0; i < 4; i++) {
+        D2D1_RECT_F b = fieldBox(i);
+        bool err = i == g_formErrField;
+        label(names[i], rc(b.left, b.top - 30, b.right, b.top - 4));
+        fill(b, PANEL, 9);
+        outline(b, err ? BAD : focus && focus == g_edits[i] ? ACC : LINE, 9, 2);
+        text(err ? g_formErr : hints[i], rc(b.left, b.bottom + 6, b.right, b.bottom + 34), 18, err ? BAD : MUTE);
+    }
+    if (!g_confirm) return;
+    g_hits.clear();  // the dialog is modal
+    float a = g_alpha;
+    g_alpha = 0.85f;
+    fill(rc(0, 0, W, H), BG);
+    g_alpha = a;
+    D2D1_RECT_F d = rc(W / 2 - 340, 210, W / 2 + 340, 480);
+    fill(d, PANEL, 16);
+    outline(d, LINE, 16, 2);
+    int n = g_profiles[g_editing].workouts;
+    text(L"Delete " + g_profiles[g_editing].name + L"?", rc(d.left + 40, d.top + 30, d.right - 40, d.top + 84), 34, FG, SEMI);
+    text(n ? L"This also deletes " + workoutCount(n) + L". It can't be undone." : wstring(L"It has no saved workouts."),
+         rc(d.left + 40, d.top + 90, d.right - 40, d.top + 124), 22, MUTE);
+    button(B_DEL_NO, rc(d.left + 40, d.bottom - 110, d.left + 320, d.bottom - 36), L"Cancel", ST_NORMAL);
+    button(B_DEL_YES, rc(d.right - 320, d.bottom - 110, d.right - 40, d.bottom - 36), L"Delete", ST_DANGER);
+}
+
+static const D2D1_RECT_F kList = { 27, 76, 540, H - 22 };
+static void drawHistory() {
+    topBar(L"History", -1, barButton(B_BACK, L"Back"));
+    float x = 27 + textWidth(L"History", 26, SEMI) + 20;
+    text(curName() + L" · " + workoutCount(g_hist.size()), rc(x, 0, x + 420, 60), 21, MUTE);
+
+    const float rowH = 100, rowGap = 10;
+    g_scrollMax = std::max(0.f, g_hist.size() * (rowH + rowGap) - rowGap - (kList.bottom - kList.top));
+    g_scroll = std::clamp(g_scroll, 0.f, g_scrollMax);
+    R->PushAxisAlignedClip(kList, D2D1_ANTIALIAS_MODE_ALIASED);
+    for (size_t i = 0; i < g_hist.size(); i++) {
+        float y = kList.top + i * (rowH + rowGap) - g_scroll;
+        if (y > kList.bottom || y + rowH < kList.top) continue;
+        D2D1_RECT_F r = rc(kList.left, y, kList.right, y + rowH);
+        const Saved& s = g_hist[i];
+        fill(r, PANEL, 11);
+        hit(B_ROW + (int)i, rc(r.left, std::max(r.top, kList.top), r.right, std::min(r.bottom, kList.bottom)), 11);
+        if ((int)i == g_histSel) outline(r, ACC, 11, 2.5f);
+        text(s.mode, rc(r.left + 20, y + 12, r.right - 150, y + 52), 26, FG, SEMI);
+        text(clock(s.moving), rc(r.right - 150, y + 12, r.right - 20, y + 52), 26, FG, SEMI, 2);
+        text(when(s.start, false), rc(r.left + 20, y + 54, r.right - 150, y + 88), 20, MUTE);
+        text(num(s.distanceM / 1000, 1) + L" km", rc(r.right - 150, y + 54, r.right - 20, y + 88), 20, MUTE, REG, 2);
+    }
+    R->PopAxisAlignedClip();
+
+    D2D1_RECT_F p = rc(560, 76, W - 27, H - 22);
+    fill(p, PANEL, 11);
+    if (g_histSel < 0) {
+        text(L"No saved workouts yet", rc(p.left, p.top, p.right, p.top + 340), 30, FG, SEMI, 1, 2);
+        text(L"Workouts with 5 minutes or more of pedalling are saved here.", rc(p.left, p.top + 350, p.right, p.top + 390), 21, MUTE, REG, 1, 0);
+        return;
+    }
+    const Saved& s = g_hist[g_histSel];
+    text(s.mode, rc(p.left + 28, p.top + 18, p.right - 28, p.top + 66), 34, FG, SEMI);
+    text(when(s.start, true) + L" · " + clock(s.moving) + L" · " + num(s.distanceM / 1000, 2) + L" km · " + num(s.avgPower) + L" W avg · " +
+         num(s.avgCadence) + L" rpm avg", rc(p.left + 28, p.top + 70, p.right - 28, p.top + 102), 21, MUTE);
+    D2D1_RECT_F c = rc(p.left + 28, p.top + 150, p.right - 28, p.bottom - 64);
+    label(L"POWER · max " + num(s.maxPower) + L" W", rc(c.left, c.top - 32, c.right, c.top - 6));
+    const auto& sm = g_histSamples;
+    if (sm.size() >= 2) {
+        float top = 150, cw = c.right - c.left, chh = c.bottom - c.top;
+        for (auto& v : sm) top = std::max(top, v.power * 1.15f);
+        auto px = [&](size_t i) { return c.left + i * cw / sm.size(); };
+        for (size_t a = 0, i = 1; i <= sm.size(); i++)  // shade warm-up and cool-down
+            if (i == sm.size() || sm[i].phase != sm[a].phase) {
+                if (sm[a].phase != Phase::Main) fill(rc(px(a), c.top, px(i), c.bottom), LINE);
+                a = i;
+            }
+        std::vector<D2D1_POINT_2F> pts;
+        size_t buckets = (size_t)(cw / 2);  // one averaged point every 2 px
+        for (size_t b = 0; b < buckets; b++) {
+            size_t i0 = b * sm.size() / buckets, i1 = std::max(i0 + 1, (b + 1) * sm.size() / buckets);
+            double sum = 0;
+            for (size_t i = i0; i < i1; i++) sum += sm[i].power;
+            pts.push_back({ c.left + (b + 0.5f) * cw / buckets, c.bottom - (float)(sum / (i1 - i0)) / top * chh });
+        }
+        polyline(pts, ACC, 3);
+    }
+    fill(rc(c.left, c.bottom + 26, c.left + 18, c.bottom + 44), ACC, 3);
+    text(L"Power", rc(c.left + 28, c.bottom + 20, c.left + 200, c.bottom + 50), 19, MUTE);
+    fill(rc(c.left + 140, c.bottom + 26, c.left + 158, c.bottom + 44), LINE, 3);
+    text(L"Warm-up / cool-down", rc(c.left + 168, c.bottom + 20, c.left + 500, c.bottom + 50), 19, MUTE);
+}
+
+// Sets the design-space-to-window scaling; non-16:9 screens get plain bars.
+static void layout(float w, float h) {
+    // shortcut: non-16:9 screens get plain bars at the sides or top; add a second layout if a 4:3 screen ever matters
+    g_scale = std::min(w / W, h / H);
+    g_ox = (w - W * g_scale) / 2;
+    g_oy = (h - H * g_scale) / 2;
+}
 // Draws the current screen into R, scaled to a w x h target.
 static void draw(float w, float h) {
     g_hits.clear();
     R->SetTransform(D2D1::Matrix3x2F::Identity());
     R->Clear(D2D1::ColorF(BG));
-    // shortcut: non-16:9 screens get plain bars at the sides or top; add a second layout if a 4:3 screen ever matters
-    g_scale = std::min(w / W, h / H);
-    g_ox = (w - W * g_scale) / 2;
-    g_oy = (h - H * g_scale) / 2;
+    layout(w, h);
     R->SetTransform(D2D1::Matrix3x2F::Scale(g_scale, g_scale) * D2D1::Matrix3x2F::Translation(g_ox, g_oy));
-    if (g_screen == HOME) drawHome();
-    else if (g_screen == RIDE) drawRide();
-    else drawSummary();
+    switch (g_screen) {
+    case HOME: drawHome(); break;
+    case RIDE: drawRide(); break;
+    case SUMMARY: drawSummary(); break;
+    case FORM: drawForm(); break;
+    case HISTORY: drawHistory(); break;
+    }
 }
 
 static void makeBrushes(ID2D1RenderTarget* rt) {
     R = rt;
     rt->CreateSolidColorBrush(D2D1::ColorF(FG), g_br.ReleaseAndGetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(FG), g_br2.ReleaseAndGetAddressOf());
+}
+
+// ---- profile form control
+// Windows 8.1 doesn't raise the touch keyboard for desktop apps by itself, so start it when a box gets focus.
+static void showTouchKeyboard() {
+    wchar_t dir[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"CommonProgramW6432", dir, MAX_PATH)) GetEnvironmentVariableW(L"CommonProgramFiles", dir, MAX_PATH);
+    ShellExecuteW(nullptr, L"open", (wstring(dir) + L"\\microsoft shared\\ink\\TabTip.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+static void hideTouchKeyboard() {
+    if (HWND k = FindWindowW(L"IPTip_Main_Window", nullptr)) PostMessageW(k, WM_SYSCOMMAND, SC_CLOSE, 0);
+}
+static COLORREF cref(UINT32 c) { return RGB(c >> 16, (c >> 8) & 255, c & 255); }
+static void placeEdits() {
+    if (!g_edits[0]) return;
+    HFONT f = CreateFontW(-(int)(26 * g_scale + 0.5f), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    for (int i = 0; i < 4; i++) {
+        D2D1_RECT_F b = inset(fieldBox(i), 14);
+        MoveWindow(g_edits[i], (int)(g_ox + b.left * g_scale), (int)(g_oy + b.top * g_scale), (int)((b.right - b.left) * g_scale),
+                   (int)((b.bottom - b.top) * g_scale), TRUE);
+        SendMessageW(g_edits[i], WM_SETFONT, (WPARAM)f, TRUE);
+    }
+    if (g_editFont) DeleteObject(g_editFont);
+    g_editFont = f;
+}
+static void showEdits(bool on) { for (HWND e : g_edits) ShowWindow(e, on ? SW_SHOW : SW_HIDE); }
+static void openForm(int idx) {
+    g_editing = idx;
+    g_formErr.clear();
+    g_formErrField = -1;
+    g_confirm = false;
+    g_screen = FORM;
+    Profile p = idx >= 0 ? g_profiles[idx] : Profile();
+    wstring vals[4] = { p.name, p.email, p.age ? std::to_wstring(p.age) : L"", p.weight ? std::to_wstring(p.weight) : L"" };
+    const int limits[4] = { 24, 100, 2, 3 };
+    for (int i = 0; i < 4; i++) {
+        g_edits[i] = CreateWindowExW(0, L"EDIT", vals[i].c_str(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | (i >= 2 ? ES_NUMBER : 0),
+                                     0, 0, 0, 0, g_hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(g_edits[i], EM_SETLIMITTEXT, limits[i], 0);
+    }
+    placeEdits();
+    if (idx < 0 && g_edits[0]) SetFocus(g_edits[0]);
+}
+static void closeForm() {
+    for (HWND& e : g_edits) { DestroyWindow(e); e = nullptr; }
+    hideTouchKeyboard();
+    SetFocus(g_hwnd);
+    g_screen = HOME;
+}
+static wstring editText(int i) {
+    wchar_t b[128] = {};
+    GetWindowTextW(g_edits[i], b, 128);
+    wstring s = b;
+    s.erase(0, s.find_first_not_of(L' '));
+    s.erase(s.find_last_not_of(L' ') + 1);
+    return s;
+}
+static void saveForm() {
+    Profile p;
+    p.name = editText(0);
+    p.email = editText(1);
+    p.age = _wtoi(editText(2).c_str());
+    p.weight = _wtoi(editText(3).c_str());
+    wstring old = g_editing >= 0 ? g_profiles[g_editing].name : L"";
+    g_formErr = checkProfile(p, old, g_profiles, &g_formErrField);
+    if (g_formErr.empty() && !saveProfile(p, old)) {
+        g_formErr = L"Couldn't save. Try another name, and check the Data folder isn't open elsewhere.";
+        g_formErrField = 0;
+    }
+    if (!g_formErr.empty()) return;
+    closeForm();
+    reloadProfiles(p.name);
+}
+static void confirmDelete(bool yes) {
+    g_confirm = false;
+    if (!yes) { showEdits(true); return; }
+    wstring name = g_profiles[g_editing].name, keep = curName();
+    if (!deleteProfile(name)) {
+        showEdits(true);
+        g_formErr = L"Couldn't delete. Check the Data folder isn't open elsewhere.";
+        g_formErrField = 0;
+        reloadProfiles(keep);  // part of it may be gone
+        return;
+    }
+    closeForm();
+    reloadProfiles(keep);
+}
+
+// ---- history control
+static void selectRow(int i) {
+    g_histSel = i;
+    g_histSamples = i >= 0 ? loadSamples(g_hist[i].file) : std::vector<Sample>();
+}
+static void openHistory() {
+    g_hist = listWorkouts(curName());
+    g_scroll = 0;
+    selectRow(g_hist.empty() ? -1 : 0);
+    g_screen = HISTORY;
 }
 
 // ---- workout control
@@ -320,22 +617,41 @@ static void startWorkout() {
     g_screen = RIDE;
     keepAwake(true);
 }
+static void finishWorkout() {
+    g_saved = false;
+    if (g_wk.endedInWarmup) g_saveNote = L"Not saved · ended during warm-up";
+    else if (!cur()) g_saveNote = L"Not saved · Guest workouts aren't saved";
+    else if (!g_wk.worthSaving()) g_saveNote = L"Not saved · under 5 minutes";
+    else if (!saveWorkout(cur()->name, g_start, L"Free ride", g_wk)) g_saveNote = L"Not saved · couldn't write to the Data folder";
+    else { g_saved = true; g_saveNote = L"Saved"; reloadProfiles(cur()->name); }
+    g_screen = SUMMARY;
+    keepAwake(false);
+}
 static void afterPhaseChange(Phase before) {
     if (g_wk.phase == Phase::Cooldown && before != Phase::Cooldown) bikeSetResistance(1);
-    if (g_wk.phase == Phase::Done) { g_screen = SUMMARY; keepAwake(false); }
+    if (g_wk.phase == Phase::Done && before != Phase::Done) finishWorkout();
 }
 static void onButton(int id) {
+    if (id >= B_ROW) { selectRow(id - B_ROW); return; }
+    if (id >= B_EDIT) { openForm(id - B_EDIT); return; }
+    if (id >= B_PROFILE) { g_sel = id - B_PROFILE - 1; return; }
     Phase before = g_wk.phase;
     BikeData b = bikeRead();
     switch (id) {
     case B_EXIT: PostQuitMessage(0); return;
     case B_FREE: startWorkout(); return;
+    case B_NEW: openForm(-1); return;
+    case B_HISTORY: case B_VIEW: openHistory(); return;
+    case B_BACK: case B_DONE: g_screen = HOME; return;
+    case B_SAVE: saveForm(); return;
+    case B_CANCEL: closeForm(); return;
+    case B_DELETE: g_confirm = true; showEdits(false); hideTouchKeyboard(); return;
+    case B_DEL_YES: case B_DEL_NO: confirmDelete(id == B_DEL_YES); return;
     case B_SKIP: g_wk.skip(); break;
     case B_PAUSE: g_wk.togglePause(); break;
     case B_END: g_wk.end(); break;
     case B_MINUS: bikeSetResistance(b.resistance - 1); break;
     case B_PLUS: bikeSetResistance(b.resistance + 1); break;
-    case B_DONE: g_screen = HOME; return;
     }
     afterPhaseChange(before);
 }
@@ -343,7 +659,7 @@ static void tick(double dt) {
     if (g_screen != RIDE) return;
     BikeData b = bikeRead();
     Phase before = g_wk.phase;
-    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance));
+    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance);
     afterPhaseChange(before);
 }
 
@@ -368,7 +684,12 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_PAINT: paint(hwnd); ValidateRect(hwnd, nullptr); return 0;
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: if (g_hwndRt) g_hwndRt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp))); InvalidateRect(hwnd, nullptr, FALSE); return 0;
+    case WM_SIZE:
+        if (g_hwndRt) g_hwndRt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+        layout(LOWORD(lp), HIWORD(lp));
+        placeEdits();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
     case WM_TIMER: {
         ULONGLONG now = GetTickCount64();
         tick((now - last) / 1000.0);
@@ -377,19 +698,37 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
     case WM_POINTERUP: {
         if (!IS_POINTER_PRIMARY_WPARAM(wp)) return 0;
         POINT p = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         ScreenToClient(hwnd, &p);
         float x = (p.x - g_ox) / g_scale, y = (p.y - g_oy) / g_scale;
+        if (msg == WM_POINTERUPDATE) {  // drag to scroll the history list; a drag is never a tap
+            if (!g_dragging) return 0;
+            if (std::fabs(y - g_dragY) > 12) g_pressed = B_NONE;
+            if (g_pressed == B_NONE) g_scroll = std::clamp(g_dragScroll - (y - g_dragY), 0.f, g_scrollMax);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
         int id = B_NONE;
         for (auto& h : g_hits)
             if (x >= h.r.left && x <= h.r.right && y >= h.r.top && y <= h.r.bottom) id = h.id;
-        if (msg == WM_POINTERDOWN) g_pressed = id;
-        else { if (id != B_NONE && id == g_pressed) onButton(id); g_pressed = B_NONE; }
+        if (msg == WM_POINTERDOWN) {
+            g_pressed = id;
+            g_dragging = g_screen == HISTORY && x >= kList.left && x <= kList.right && y >= kList.top && y <= kList.bottom;
+            g_dragY = y;
+            g_dragScroll = g_scroll;
+        } else {
+            if (id != B_NONE && id == g_pressed) onButton(id);
+            g_pressed = B_NONE;
+            g_dragging = false;
+        }
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
+    case WM_COMMAND: if (HIWORD(wp) == EN_SETFOCUS) showTouchKeyboard(); return 0;
+    case WM_CTLCOLOREDIT: SetTextColor((HDC)wp, cref(FG)); SetBkColor((HDC)wp, cref(PANEL)); return (LRESULT)g_panelBrush;
     case 0x02CC: return 0x00010001;  // WM_TABLET_QUERYSYSTEMGESTURESTATUS: no press-and-hold right-click or flicks
     case WM_KEYDOWN: if (g_sim && wp == VK_SPACE) bikeSimTogglePedal(); return 0;
     case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -404,10 +743,36 @@ static int shot(const wstring& name, const wchar_t* file, UINT w, UINT h) {
     auto ride = [](double secs, bool varyResistance) {
         for (double t = 0; t < secs; t += 0.25) {
             double cad = 82 + 8 * std::sin(t / 37), res = varyResistance ? 10 + 6 * std::sin(t / 95) : 1;
-            g_wk.tick(0.25, cad, bikePower(cad, (int)res));
+            g_wk.tick(0.25, cad, bikePower(cad, (int)res), (int)res);
         }
     };
-    if (name != L"home" && name != L"home-nobike") {
+    bool profiles = name == L"home-profiles" || name.compare(0, 4, L"form") == 0 || name == L"summary-saved" || name == L"history";
+    if (profiles) {
+        if (loadProfiles().empty()) {
+            Profile a;
+            a.name = L"Alex"; a.age = 38; a.weight = 75; a.email = L"alex@example.com";
+            saveProfile(a, L"");
+            Profile s;
+            s.name = L"Sam";
+            saveProfile(s, L"");
+            for (WORD d = 0; d < 6; d++) {
+                g_wk = Workout();
+                ride(60, false);
+                ride(600 + d * 240, true);
+                g_wk.end();
+                ride(60, false);
+                SYSTEMTIME t = { 2026, 11, 0, (WORD)(17 + d * 2), (WORD)(7 + d % 2 * 11), (WORD)(10 + d * 7), 0, 0 };
+                saveWorkout(L"Alex", t, L"Free ride", g_wk);
+            }
+        }
+        reloadProfiles(L"Alex");
+    }
+    if (name.compare(0, 4, L"form") == 0) {
+        openForm(g_sel);
+        g_confirm = name == L"form-confirm";
+    } else if (name == L"history") {
+        openHistory();
+    } else if (name != L"home" && name != L"home-nobike" && name != L"home-profiles") {
         startWorkout();
         if (name == L"warmup") ride(22, false);
         else {
@@ -416,7 +781,13 @@ static int shot(const wstring& name, const wchar_t* file, UINT w, UINT h) {
             bikeSetResistance(14);
             if (name == L"paused") { bikeSimTogglePedal(); g_wk.tick(4, 0, 0); }
             if (name == L"cooldown") { g_wk.end(); ride(15, false); bikeSetResistance(1); }
-            if (name == L"summary") { g_wk.end(); ride(60, false); g_screen = SUMMARY; }
+            if (name.compare(0, 7, L"summary") == 0) {
+                g_wk.end();
+                ride(60, false);
+                g_screen = SUMMARY;
+                g_saved = name == L"summary-saved";
+                g_saveNote = g_saved ? L"Saved" : L"Not saved · Guest workouts aren't saved";
+            }
         }
         Sleep(300);
     }
@@ -451,16 +822,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, g_d2d.GetAddressOf());
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)g_dw.GetAddressOf());
     g_d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &g_round);
+    g_panelBrush = CreateSolidBrush(cref(PANEL));
 
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wstring dataDir = wstring(exe).substr(0, wstring(exe).find_last_of(L'\\')) + L"\\Data";
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool windowed = false;
+    int shotArg = 0;
     for (int i = 1; i < argc; i++) {
         wstring a = argv[i];
         if (a == L"--sim") g_sim = true;
         else if (a == L"--window") windowed = true;
-        else if (a == L"--shot" && i + 2 < argc)
-            return shot(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 1366, i + 4 < argc ? _wtoi(argv[i + 4]) : 768);
+        else if (a == L"--data" && i + 1 < argc) dataDir = argv[++i];
+        else if (a == L"--shot" && i + 2 < argc) shotArg = i;
+    }
+    storeInit(dataDir);
+    reloadProfiles(L"");  // always starts on Guest
+    if (shotArg) {
+        int i = shotArg;
+        return shot(argv[i + 1], argv[i + 2], i + 4 < argc ? _wtoi(argv[i + 3]) : 1366, i + 4 < argc ? _wtoi(argv[i + 4]) : 768);
     }
     bikeStart(g_sim);
 
@@ -471,13 +853,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     wc.lpszClassName = L"EX5Console";
     RegisterClassW(&wc);
     RECT r = { 0, 0, 1366, 768 };
-    DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+    DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN;  // children: the profile form's text boxes
     if (windowed) AdjustWindowRect(&r, style, FALSE);
-    else { style = WS_POPUP | WS_VISIBLE; r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) }; }
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"EX-5 Console", style, windowed ? CW_USEDEFAULT : 0, windowed ? CW_USEDEFAULT : 0,
-                                r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+    else { style = WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN; r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) }; }
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"EX-5 Console", style, windowed ? CW_USEDEFAULT : 0, windowed ? CW_USEDEFAULT : 0,
+                             r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     EnableMouseInPointer(TRUE);  // mouse and touch both arrive as WM_POINTER messages
-    SetTimer(hwnd, 1, 250, nullptr);
+    SetTimer(g_hwnd, 1, 250, nullptr);
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0)) { TranslateMessage(&m); DispatchMessageW(&m); }
     return 0;
