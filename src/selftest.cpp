@@ -1,5 +1,6 @@
 // Self-checks for workout.h and store.cpp. build.cmd runs this after every build.
 #include "workout.h"
+#include "bike.h"
 #include "store.h"
 #include <stdio.h>
 #include <filesystem>
@@ -7,11 +8,36 @@
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 static bool approx(double a, double b) { return std::fabs(a - b) < 1e-4; }
-static void run(Workout& w, double secs, double cadence, double power) {
-    for (int i = 0; i < (int)(secs * 4 + 0.5); i++) w.tick(0.25, cadence, power);
+static void run(Workout& w, double secs, double cadence, double power, int hr = 0) {
+    for (int i = 0; i < (int)(secs * 4 + 0.5); i++) w.tick(0.25, cadence, power, 0, hr);
 }
 
 int main() {
+    {   // heart-rate packets: 8-bit, 16-bit (flag bit 0), too short
+        const unsigned char a[] = { 0x00, 72 }, b[] = { 0x01, 0x2C, 0x01 }, c[] = { 0x16, 150, 0x10, 0x03 };
+        CHECK(parseHeartRate(a, 2) == 72 && parseHeartRate(b, 3) == 300 && parseHeartRate(c, 4) == 150);
+        CHECK(parseHeartRate(a, 1) == 0 && parseHeartRate(b, 2) == 0);
+    }
+    // Zones for age 38 (max 182): 50% = 91, 90% = 163.8
+    CHECK(hrZone(90, 38) == 0 && hrZone(91, 38) == 1 && hrZone(127, 38) == 2 && hrZone(128, 38) == 3);
+    CHECK(hrZone(163, 38) == 4 && hrZone(164, 38) == 5 && hrZone(150, 0) == 0 && hrZone(0, 38) == 0);
+    CHECK(approx(kcalPerMin(150, 75), 10.875));  // the spec's example
+    {   // calories need a weight, zones need an age, pauses count for neither
+        Workout w;
+        w.skip();
+        run(w, 60, 80, 150, 130);
+        CHECK(approx(w.kcal, 0) && approx(w.zoneSecs[3], 0) && approx(w.avgHr(), 130));
+        Workout v;
+        v.weightKg = 75;
+        v.age = 38;
+        v.skip();
+        run(v, 60, 80, 150, 130);  // zone 3
+        run(v, 30, 80, 150, 0);    // monitor lost
+        run(v, 10, 0, 0, 170);     // counts until the auto-pause tick at 3 s, so 2.75 s
+        CHECK(approx(v.kcal, 10.875 * 1.5 + kcalPerMin(0, 75) * 2.75 / 60));
+        CHECK(approx(v.zoneSecs[3], 60) && approx(v.zoneSecs[5], 2.75) && approx(v.hrSecs, 62.75) && v.maxHr == 170);
+        CHECK(v.samples[59].hr == 130 && v.samples[60].hr == 0);
+    }
     // Power table, same results as the Dart code
     CHECK(bikePower(0, 10) == 0);
     CHECK(approx(bikePower(80, 10), 85.0));
@@ -80,10 +106,10 @@ int main() {
         run(w, 10, 60, 50);
         CHECK(approx(w.avgPower(), 75) && approx(w.avgCadence(), 70) && approx(w.maxPower, 100));
     }
-    {   // saved only with 5:00 of main-part pedalling; warm-up time doesn't count
+    {   // saved only with kMinMainToSave of main-part pedalling; warm-up time doesn't count
         Workout w;
         run(w, 60, 80, 100);
-        run(w, 299, 80, 100);
+        run(w, Workout::kMinMainToSave - 1, 80, 100);
         CHECK(!w.worthSaving());
         run(w, 1, 80, 100);
         CHECK(w.worthSaving());
@@ -119,22 +145,31 @@ int main() {
         CHECK(!checkProfile(q, L"", all, &field).empty() && field == 3);
 
         Workout w;
-        run(w, 60, 80, 100);
-        run(w, 300, 90, 150);
+        w.weightKg = 75;
+        w.age = 38;
+        run(w, 60, 80, 100, 100);
+        run(w, 300, 90, 150, 140);
         w.end();
-        run(w, 60, 70, 60);
+        run(w, 60, 70, 60, 120);
         SYSTEMTIME s = { 2026, 11, 0, 28, 18, 30, 5, 0 };
         CHECK(saveWorkout(L"Alex", s, L"Free ride", w));
         CHECK(!saveWorkout(L"Alex", s, L"Free ride", w));  // never overwrites
+        Workout bare;  // no weight, age or monitor
+        bare.skip();
+        run(bare, 300, 80, 100);
         s.wHour = 7;
-        CHECK(saveWorkout(L"Alex", s, L"Free ride", w));
+        CHECK(saveWorkout(L"Alex", s, L"Free ride", bare));
         auto list = listWorkouts(L"Alex");
         CHECK(list.size() == 2 && list[0].start.wHour == 18 && list[1].start.wHour == 7);  // newest first
         CHECK(list[0].mode == L"Free ride" && list[0].start.wDayOfWeek == 6 && approx(list[0].moving, 420));
         CHECK(std::fabs(list[0].distanceM - w.distanceM) < 1 && approx(list[0].avgPower, std::round(w.avgPower())));
+        CHECK(approx(list[0].kcal, std::round(w.kcal)) && approx(list[0].avgHr, std::round(w.avgHr())) && list[0].maxHr == 140);
+        CHECK(approx(list[0].zoneSecs[3], 300) && approx(list[0].zoneSecs[1], 60) && approx(list[0].zoneSecs[2], 60));
+        CHECK(list[1].kcal == 0 && list[1].avgHr == 0 && list[1].zoneSecs[1] == 0);
         auto smp = loadSamples(list[0].file);
         CHECK(smp.size() == 420 && smp[0].phase == Phase::Warmup && smp[60].phase == Phase::Main && smp[419].phase == Phase::Cooldown);
-        CHECK(approx(smp[100].power, 150) && smp[100].cadence == 90);
+        CHECK(approx(smp[100].power, 150) && smp[100].cadence == 90 && smp[100].hr == 140);
+        CHECK(loadSamples(list[1].file)[0].hr == 0);
 
         p.name = L"Alexandra";  // rename keeps the workouts
         CHECK(saveProfile(p, L"Alex"));

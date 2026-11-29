@@ -1,6 +1,7 @@
 #include "store.h"
 #include <stdio.h>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <map>
 
@@ -118,12 +119,20 @@ bool saveWorkout(const wstring& profile, const SYSTEMTIME& s, const wchar_t* mod
     fwprintf(f, L"start,%04d-%02d-%02d %02d:%02d:%02d\nmode,%ls\n", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond, mode);
     fwprintf(f, L"total_s,%.0f\nmoving_s,%.0f\ndistance_km,%.3f\navg_speed_kmh,%.1f\nmax_speed_kmh,%.1f\n", w.elapsed, w.moving,
              w.distanceM / 1000, w.avgSpeedKmh(), bikeSpeedKmh(w.maxCadence));
-    fwprintf(f, L"avg_power_w,%.0f\nmax_power_w,%.0f\navg_cadence_rpm,%.0f\nended,completed\n\n", w.avgPower(), w.maxPower, w.avgCadence());
+    fwprintf(f, L"avg_power_w,%.0f\nmax_power_w,%.0f\navg_cadence_rpm,%.0f\n", w.avgPower(), w.maxPower, w.avgCadence());
+    // Values a workout didn't record (no weight, monitor or age) are left empty.
+    auto opt = [](bool has, double v) { return has ? std::to_wstring((long long)std::llround(v)) : wstring(); };
+    bool zones = w.age > 0 && w.hrSecs > 0;
+    fwprintf(f, L"calories_kcal,%ls\navg_hr_bpm,%ls\nmax_hr_bpm,%ls\n", opt(w.weightKg > 0, w.kcal).c_str(), opt(w.hrSecs > 0, w.avgHr()).c_str(),
+             opt(w.hrSecs > 0, w.maxHr).c_str());
+    fwprintf(f, L"below_zones_s,%ls\n", opt(zones, w.zoneSecs[0]).c_str());
+    for (int z = 1; z <= 5; z++) fwprintf(f, L"zone%d_s,%ls\n", z, opt(zones, w.zoneSecs[z]).c_str());
+    fwprintf(f, L"ended,completed\n\n");
     fwprintf(f, L"time_s,phase,cadence_rpm,speed_kmh,power_w,resistance,heart_rate_bpm,distance_km\n");
     for (size_t i = 0; i < w.samples.size(); i++) {
         const Sample& x = w.samples[i];
-        fwprintf(f, L"%zu,%ls,%.0f,%.1f,%.0f,%d,,%.3f\n", i, phaseName(x.phase), x.cadence, bikeSpeedKmh(x.cadence), x.power,
-                 x.resistance, x.distanceM / 1000);
+        fwprintf(f, L"%zu,%ls,%.0f,%.1f,%.0f,%d,%ls,%.3f\n", i, phaseName(x.phase), x.cadence, bikeSpeedKmh(x.cadence), x.power,
+                 x.resistance, opt(x.hr > 0, x.hr).c_str(), x.distanceM / 1000);
     }
     return fclose(f) == 0;
 }
@@ -154,6 +163,11 @@ std::vector<Saved> listWorkouts(const wstring& profile) {
         v.avgPower = _wtof(k[L"avg_power_w"].c_str());
         v.maxPower = _wtof(k[L"max_power_w"].c_str());
         v.avgCadence = _wtof(k[L"avg_cadence_rpm"].c_str());
+        v.kcal = _wtof(k[L"calories_kcal"].c_str());
+        v.avgHr = _wtof(k[L"avg_hr_bpm"].c_str());
+        v.maxHr = _wtof(k[L"max_hr_bpm"].c_str());
+        v.zoneSecs[0] = _wtof(k[L"below_zones_s"].c_str());
+        for (int z = 1; z <= 5; z++) v.zoneSecs[z] = _wtof(k[L"zone" + std::to_wstring(z) + L"_s"].c_str());
         out.push_back(v);
     }
     std::sort(out.begin(), out.end(), [](const Saved& a, const Saved& b) { return a.file > b.file; });  // names sort by date
@@ -171,7 +185,8 @@ std::vector<Sample> loadSamples(const wstring& file) {
         auto c = split(s, L',');
         if (c.size() < 8) continue;
         Phase p = c[1] == L"warmup" ? Phase::Warmup : c[1] == L"main" ? Phase::Main : Phase::Cooldown;
-        out.push_back({ (float)_wtof(c[2].c_str()), (float)_wtof(c[4].c_str()), (float)(_wtof(c[7].c_str()) * 1000), p, _wtoi(c[5].c_str()) });
+        out.push_back({ (float)_wtof(c[2].c_str()), (float)_wtof(c[4].c_str()), (float)(_wtof(c[7].c_str()) * 1000), p, _wtoi(c[5].c_str()),
+                        _wtoi(c[6].c_str()) });
     }
     fclose(f);
     return out;

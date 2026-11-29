@@ -51,13 +51,29 @@ inline double bikePower(double cadence, int resistance) {
 
 inline double bikeSpeedKmh(double cadence) { return cadence * 0.375; }
 
+// ACSM leg-cycling equation.
+inline double kcalPerMin(double watts, double kg) { return (11.0 * watts + 7 * kg) / 200; }
+
+// Zones 1-5 at 50/60/70/80/90% of max heart rate (220 - age). 0 = below zone 1, or unknown.
+inline int hrZone(int hr, int age) {
+    if (hr <= 0 || age <= 0) return 0;
+    double pct = hr / (220.0 - age);
+    return pct >= 0.9 ? 5 : pct >= 0.8 ? 4 : pct >= 0.7 ? 3 : pct >= 0.6 ? 2 : pct >= 0.5 ? 1 : 0;
+}
+
 enum class Phase { Warmup, Main, Cooldown, Done };
 
-// One per second of moving time; its index is the time in seconds.
-struct Sample { float cadence, power, distanceM; Phase phase; int resistance; };
+// One per second of moving time; its index is the time in seconds. hr 0 = none.
+struct Sample { float cadence, power, distanceM; Phase phase; int resistance, hr; };
 
 struct Workout {
-    static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3, kMinMainToSave = 300;
+    static constexpr double kWarmup = 60, kCooldown = 60, kAutoPause = 3;
+    static constexpr double kMinMainToSave = 300;  // set to 60 while testing on the tablet
+
+    int age = 0;          // from the profile, 0 = not set: no zones
+    double weightKg = 0;  // from the profile, 0 = not set: no calories
+    double kcal = 0, hrSum = 0, hrSecs = 0, maxHr = 0, zoneSecs[6] = {};  // zoneSecs[0] = below zone 1
+    double avgHr() const { return hrSecs > 0 ? hrSum / hrSecs : 0; }
 
     Phase phase = Phase::Warmup;
     double phaseLeft = kWarmup;  // seconds left in warm-up or cool-down
@@ -74,7 +90,7 @@ struct Workout {
     double avgCadence() const { return moving > 0 ? cadenceSecs / moving : 0; }
     double avgSpeedKmh() const { return moving > 0 ? distanceM / moving * 3.6 : 0; }
 
-    void tick(double dt, double cadence, double power, int resistance = 0) {
+    void tick(double dt, double cadence, double power, int resistance = 0, int hr = 0) {
         if (phase == Phase::Done) return;
         elapsed += dt;
         stillFor = cadence > 0 ? 0 : stillFor + dt;
@@ -86,8 +102,15 @@ struct Workout {
         cadenceSecs += cadence * dt;
         maxPower = std::max(maxPower, power);
         maxCadence = std::max(maxCadence, cadence);
+        if (weightKg > 0) kcal += kcalPerMin(power, weightKg) * dt / 60;
+        if (hr > 0) {
+            hrSum += hr * dt;
+            hrSecs += dt;
+            maxHr = std::max(maxHr, (double)hr);
+            if (age > 0) zoneSecs[hrZone(hr, age)] += dt;
+        }
         for (sampleAcc += dt; sampleAcc >= 1; sampleAcc -= 1)
-            samples.push_back({ (float)cadence, (float)power, (float)distanceM, phase, resistance });
+            samples.push_back({ (float)cadence, (float)power, (float)distanceM, phase, resistance, hr });
         if (phase == Phase::Main) {
             mainMoving += dt;
         } else if ((phaseLeft -= dt) <= 0) {

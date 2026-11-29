@@ -4,7 +4,8 @@
 //   --window          run in a 1366x768 window instead of full screen
 //   --data DIR        keep profiles and workouts in DIR instead of Data\ next to the exe
 //   --shot NAME FILE [W H]  draw one screen to a PNG and exit. NAME: home, home-nobike, home-profiles, form,
-//                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history
+//                     form-confirm, warmup, main, paused, cooldown, summary, summary-saved, history; add -alex to a
+//                     workout one to ride as the sample profile (age and weight set)
 //                     (the profile ones add sample profiles to an empty data folder)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -34,6 +35,7 @@ using std::wstring;
 // ---- palette (console is dark-only, high contrast for mid-ride reading)
 enum : UINT32 { BG = 0x0E1417, PANEL = 0x172127, LINE = 0x26333A, FG = 0xEEF3F4, MUTE = 0x8798A0,
                 ACC = 0xFFB547, ACC_INK = 0x241703, OK = 0x5FD38D, BAD = 0xFF6159 };
+static const UINT32 kZone[6] = { LINE, 0x8AA7B6, 0x4FA3FF, 0x5FD38D, 0xFFB547, 0xFF6159 };  // [0] = below zone 1
 static const float W = 1366, H = 768;
 static const DWRITE_FONT_WEIGHT REG = DWRITE_FONT_WEIGHT_NORMAL, MED = DWRITE_FONT_WEIGHT_MEDIUM, SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 
@@ -186,10 +188,18 @@ static void button(int id, D2D1_RECT_F r, const wstring& label, int style, bool 
     g_alpha = a;
 }
 static void label(const wstring& s, D2D1_RECT_F r, UINT32 c = MUTE) { text(s, r, 18, c, MED, 0, 0); }
-static void tile(D2D1_RECT_F r, const wstring& name, const wstring& v, const wstring& unit, float size = 87) {
+// A stat tile. `note` goes top right: grey text, or a coloured pill if `pill` is set.
+static void tile(D2D1_RECT_F r, const wstring& name, const wstring& v, const wstring& unit, float size = 87,
+                 const wstring& note = L"", UINT32 pill = 0) {
     fill(r, PANEL, 11);
     label(name, rc(r.left + 19, r.top + 14, r.right - 19, r.top + 40));
     value(v, unit, rc(r.left + 19, r.top + 40, r.right - 19, r.bottom - 10), size);
+    if (note.empty()) return;
+    if (!pill) { text(note, rc(r.left + 150, r.top + 14, r.right - 19, r.top + 40), 18, MUTE, MED, 2, 0); return; }
+    float w = textWidth(note, 18, SEMI) + 20;
+    D2D1_RECT_F p = rc(r.right - 19 - w, r.top + 11, r.right - 19, r.top + 39);
+    fill(p, pill, 5);
+    text(note, p, 18, BG, SEMI, 1, 1);
 }
 static void badge(const wstring& s, float x, float y, UINT32 bg, UINT32 fg) {
     float w = textWidth(s, 19, SEMI) + 28;
@@ -197,9 +207,20 @@ static void badge(const wstring& s, float x, float y, UINT32 bg, UINT32 fg) {
     text(s, rc(x, y, x + w, y + 32), 19, fg, SEMI, 1, 1);
 }
 
-// Top bar: title, optional phase pills, then the bike chip and clock ending at `right`. Callers put their own
-// buttons to the right of that.
-static void topBar(const wstring& title, int phase, float right = W - 27, bool status = true) {
+// A status chip ending at `right`; returns where the next one should end.
+static float chip(float right, const wstring& s, UINT32 dot) {
+    float w = textWidth(s, 20, REG) + 56;
+    D2D1_RECT_F c = rc(right - w, 13, right, 47);
+    fill(c, PANEL, 17);
+    outline(c, LINE, 17, 1.5f);
+    R->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.left + 21, 30), 6, 6), br(dot));
+    text(s, rc(c.left + 36, 13, c.right, 47), 20, FG);
+    return c.left - 10;
+}
+
+// Top bar: title, optional phase pills, then [note] [HR chip] [bike chip] [clock] ending at `right`. Callers put
+// their own buttons to the right of that.
+static void topBar(const wstring& title, int phase, float right = W - 27, bool status = true, const wstring& note = L"") {
     fill(rc(0, 59, W, 60), LINE);
     text(title, rc(27, 0, 700, 60), 26, FG, SEMI);
     if (phase >= 0) {
@@ -221,13 +242,10 @@ static void topBar(const wstring& title, int phase, float right = W - 27, bool s
     text(hm, rc(x - 80, 0, x, 60), 22, FG, REG, 2);
     x -= 100;
     BikeData b = bikeRead();
-    wstring s = b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…";
-    float w = textWidth(s, 20, REG) + 56;
-    D2D1_RECT_F chip = rc(x - w, 13, x, 47);
-    fill(chip, PANEL, 17);
-    outline(chip, LINE, 17, 1.5f);
-    R->FillEllipse(D2D1::Ellipse(D2D1::Point2F(chip.left + 21, 30), 6, 6), br(b.connected ? OK : BAD));
-    text(s, rc(chip.left + 36, 13, chip.right, 47), 20, FG);
+    x = chip(x, b.connected ? (g_sim ? L"Bike (simulated)" : L"Bike connected") : L"Connecting to bike…", b.connected ? OK : BAD);
+    int hr = heartRate();
+    x = chip(x, hr ? L"HR " + num(hr) : L"HR --", hr ? OK : LINE);  // the monitor is optional, so no red
+    if (!note.empty()) text(note, rc(x - 300, 0, x - 8, 60), 22, FG, SEMI, 2);
 }
 // A button at the right end of the top bar; returns where the status should end.
 static float barButton(int id, const wstring& s, int style = ST_GHOST) {
@@ -299,7 +317,7 @@ static void drawHome() {
 static void drawRide() {
     BikeData b = bikeRead();
     bool warm = g_wk.phase == Phase::Warmup, cool = g_wk.phase == Phase::Cooldown;
-    topBar(L"Free ride", (int)g_wk.phase);
+    topBar(L"Free ride", (int)g_wk.phase, W - 27, true, L"Time " + clock(g_wk.moving));  // "Time": not the wall clock
 
     const float L = 27, T = 76, Rr = W - 27, B = H - 22, gap = 14, side = 246, strip = 191;
     float cw = (Rr - L - side - 3 * gap) / 3, rh = (B - T - strip - 2 * gap) / 2;
@@ -307,9 +325,12 @@ static void drawRide() {
     tile(cell(0, 0), L"POWER", num(bikePower(b.cadence, b.resistance)), L"W");
     tile(cell(1, 0), L"CADENCE", num(b.cadence), L"rpm");
     tile(cell(2, 0), L"SPEED", num(bikeSpeedKmh(b.cadence), 1), L"km/h");
-    tile(cell(0, 1), L"TIME", clock(g_wk.moving), L"");
+    int hr = heartRate(), z = hrZone(hr, g_wk.age);
+    tile(cell(0, 1), L"HEART RATE", hr ? num(hr) : L"--", hr ? L"bpm" : L"", 87,
+         !hr ? L"No monitor" : !g_wk.age ? L"Add age for zones" : z ? L"Zone " + num(z) : L"Below zones", z ? kZone[z] : 0);
     tile(cell(1, 1), L"DISTANCE", num(g_wk.distanceM / 1000, 2), L"km");
-    tile(cell(2, 1), L"AVG POWER", num(g_wk.avgPower()), L"W");
+    bool kg = g_wk.weightKg > 0;
+    tile(cell(2, 1), L"CALORIES", kg ? num(g_wk.kcal) : L"--", kg ? L"kcal" : L"", 87, kg ? L"" : L"Needs a weight");
 
     // resistance column
     D2D1_RECT_F res = rc(Rr - side, T, Rr, T + 2 * rh + gap);
@@ -357,6 +378,26 @@ static void drawRide() {
     button(B_END, rc(Rr - side, B - ch, Rr, B), L"End", ST_GHOST);
 }
 
+// Time-in-zones bar with a legend under it, or the reason there isn't one.
+static void zoneBar(D2D1_RECT_F r, const double secs[6], bool has) {
+    label(L"TIME IN ZONES", rc(r.left, r.top, r.right, r.top + 26));
+    D2D1_RECT_F bar = rc(r.left, r.top + 34, r.right, r.top + 70);
+    if (!has) { text(L"Needs a heart-rate monitor and an age in the profile", bar, 20, MUTE); return; }
+    double total = 0;
+    for (int z = 0; z < 6; z++) total += secs[z];
+    float x = bar.left, lx = r.left;
+    for (int z = 0; z < 6; z++) {
+        float w = total > 0 ? (float)(secs[z] / total) * (bar.right - bar.left) : 0;
+        fill(rc(x, bar.top, x + w, bar.bottom), kZone[z]);
+        x += w;
+        if (z == 0 && secs[0] < 1) continue;  // "Below" only when there was time below zone 1
+        wstring s = (z ? L"Z" + num(z) : wstring(L"Below")) + L" " + clock(secs[z]);
+        fill(rc(lx, bar.bottom + 19, lx + 16, bar.bottom + 35), kZone[z], 3);
+        text(s, rc(lx + 23, bar.bottom + 12, lx + 200, bar.bottom + 42), 18, MUTE);
+        lx += 23 + textWidth(s, 18, REG) + 20;
+    }
+}
+
 static void drawSummary() {
     topBar(g_wk.endedInWarmup ? L"Workout ended" : L"Workout complete", -1);
     text(L"Free ride", rc(41, 76, 400, 140), 44, FG, SEMI, 0, 1);
@@ -366,14 +407,18 @@ static void drawSummary() {
     x += textWidth(w, 23, REG) + 24;
     badge(g_saveNote, x, 92, g_saved ? OK : LINE, g_saved ? ACC_INK : FG);
 
-    const float gap = 14, top = 156, bot = 642, cw = (W - 82 - 2 * gap) / 3, rh = (bot - top - gap) / 2;
+    const float gap = 14, top = 156, bot = 560, cw = (W - 82 - 3 * gap) / 4, rh = (bot - top - gap) / 2;
     auto cell = [&](int c, int r) { return rc(41 + c * (cw + gap), top + r * (rh + gap), 41 + c * (cw + gap) + cw, top + r * (rh + gap) + rh); };
-    tile(cell(0, 0), L"DURATION", clock(g_wk.moving), L"", 72);
-    tile(cell(1, 0), L"DISTANCE", num(g_wk.distanceM / 1000, 2), L"km", 72);
-    tile(cell(2, 0), L"AVG SPEED", num(g_wk.avgSpeedKmh(), 1), L"km/h", 72);
-    tile(cell(0, 1), L"AVG CADENCE", num(g_wk.avgCadence()), L"rpm", 72);
-    tile(cell(1, 1), L"AVG POWER", num(g_wk.avgPower()), L"W", 72);
-    tile(cell(2, 1), L"MAX POWER", num(g_wk.maxPower), L"W", 72);
+    bool kg = g_wk.weightKg > 0, hr = g_wk.hrSecs > 0;
+    tile(cell(0, 0), L"DURATION", clock(g_wk.moving), L"", 64);
+    tile(cell(1, 0), L"DISTANCE", num(g_wk.distanceM / 1000, 2), L"km", 64);
+    tile(cell(2, 0), L"CALORIES", kg ? num(g_wk.kcal) : L"--", kg ? L"kcal" : L"", 64, kg ? L"" : L"Needs a weight");
+    tile(cell(3, 0), L"AVG SPEED", num(g_wk.avgSpeedKmh(), 1), L"km/h", 64);
+    tile(cell(0, 1), L"AVG CADENCE", num(g_wk.avgCadence()), L"rpm", 64);
+    tile(cell(1, 1), L"AVG / MAX POWER", num(g_wk.avgPower()), L"/ " + num(g_wk.maxPower) + L" W", 64);
+    tile(cell(2, 1), L"AVG / MAX HR", hr ? num(g_wk.avgHr()) : L"--", hr ? L"/ " + num(g_wk.maxHr) + L" bpm" : L"", 64);
+    tile(cell(3, 1), L"MAX SPEED", num(bikeSpeedKmh(g_wk.maxCadence), 1), L"km/h", 64);
+    zoneBar(rc(41, 584, W - 41 - 584, 740), g_wk.zoneSecs, g_wk.age > 0 && hr);
     if (g_saved) button(B_VIEW, rc(W - 41 - 240 - 20 - 300, 664, W - 41 - 260, 740), L"View in history", ST_GHOST, true, 26);
     button(B_DONE, rc(W - 41 - 240, 664, W - 41, 740), L"Done", ST_ACCENT, true, 30);
 }
@@ -436,8 +481,9 @@ static void drawHistory() {
         if ((int)i == g_histSel) outline(r, ACC, 11, 2.5f);
         text(s.mode, rc(r.left + 20, y + 12, r.right - 150, y + 52), 26, FG, SEMI);
         text(clock(s.moving), rc(r.right - 150, y + 12, r.right - 20, y + 52), 26, FG, SEMI, 2);
-        text(when(s.start, false), rc(r.left + 20, y + 54, r.right - 150, y + 88), 20, MUTE);
-        text(num(s.distanceM / 1000, 1) + L" km", rc(r.right - 150, y + 54, r.right - 20, y + 88), 20, MUTE, REG, 2);
+        text(when(s.start, false), rc(r.left + 20, y + 54, r.right - 250, y + 88), 20, MUTE);
+        text(num(s.distanceM / 1000, 1) + L" km" + (s.kcal > 0 ? L" · " + num(s.kcal) + L" kcal" : L""),
+             rc(r.right - 250, y + 54, r.right - 20, y + 88), 20, MUTE, REG, 2);
     }
     R->PopAxisAlignedClip();
 
@@ -445,39 +491,52 @@ static void drawHistory() {
     fill(p, PANEL, 11);
     if (g_histSel < 0) {
         text(L"No saved workouts yet", rc(p.left, p.top, p.right, p.top + 340), 30, FG, SEMI, 1, 2);
-        text(L"Workouts with 5 minutes or more of pedalling are saved here.", rc(p.left, p.top + 350, p.right, p.top + 390), 21, MUTE, REG, 1, 0);
+        text(L"Workouts with " + clock(Workout::kMinMainToSave) + L" or more of pedalling after the warm-up are saved here.", rc(p.left, p.top + 350, p.right, p.top + 390), 21, MUTE, REG, 1, 0);
         return;
     }
     const Saved& s = g_hist[g_histSel];
     text(s.mode, rc(p.left + 28, p.top + 18, p.right - 28, p.top + 66), 34, FG, SEMI);
-    text(when(s.start, true) + L" · " + clock(s.moving) + L" · " + num(s.distanceM / 1000, 2) + L" km · " + num(s.avgPower) + L" W avg · " +
-         num(s.avgCadence) + L" rpm avg", rc(p.left + 28, p.top + 70, p.right - 28, p.top + 102), 21, MUTE);
+    wstring line = when(s.start, true) + L" · " + clock(s.moving) + L" · " + num(s.distanceM / 1000, 2) + L" km · " + num(s.avgPower) + L" W avg";
+    if (s.avgHr > 0) line += L" · " + num(s.avgHr) + L" bpm avg";
+    if (s.kcal > 0) line += L" · " + num(s.kcal) + L" kcal";
+    text(line, rc(p.left + 28, p.top + 70, p.right - 28, p.top + 102), 21, MUTE);
     D2D1_RECT_F c = rc(p.left + 28, p.top + 150, p.right - 28, p.bottom - 64);
-    label(L"POWER · max " + num(s.maxPower) + L" W", rc(c.left, c.top - 32, c.right, c.top - 6));
+    label(L"POWER · max " + num(s.maxPower) + L" W" + (s.maxHr > 0 ? L"   HEART RATE · max " + num(s.maxHr) + L" bpm" : L""),
+          rc(c.left, c.top - 32, c.right, c.top - 6));
     const auto& sm = g_histSamples;
     if (sm.size() >= 2) {
-        float top = 150, cw = c.right - c.left, chh = c.bottom - c.top;
-        for (auto& v : sm) top = std::max(top, v.power * 1.15f);
+        float top = 150, hrTop = 180, cw = c.right - c.left, chh = c.bottom - c.top;
+        for (auto& v : sm) { top = std::max(top, v.power * 1.15f); hrTop = std::max(hrTop, v.hr * 1.1f); }
         auto px = [&](size_t i) { return c.left + i * cw / sm.size(); };
         for (size_t a = 0, i = 1; i <= sm.size(); i++)  // shade warm-up and cool-down
             if (i == sm.size() || sm[i].phase != sm[a].phase) {
                 if (sm[a].phase != Phase::Main) fill(rc(px(a), c.top, px(i), c.bottom), LINE);
                 a = i;
             }
-        std::vector<D2D1_POINT_2F> pts;
-        size_t buckets = (size_t)(cw / 2);  // one averaged point every 2 px
+        // One averaged point every 2 px. Heart rate is scaled from 40 bpm, and breaks where the monitor had no data.
+        std::vector<D2D1_POINT_2F> pts, hr;
+        size_t buckets = (size_t)(cw / 2);
         for (size_t b = 0; b < buckets; b++) {
             size_t i0 = b * sm.size() / buckets, i1 = std::max(i0 + 1, (b + 1) * sm.size() / buckets);
-            double sum = 0;
-            for (size_t i = i0; i < i1; i++) sum += sm[i].power;
-            pts.push_back({ c.left + (b + 0.5f) * cw / buckets, c.bottom - (float)(sum / (i1 - i0)) / top * chh });
+            double sum = 0, hsum = 0;
+            int hn = 0;
+            for (size_t i = i0; i < i1; i++) { sum += sm[i].power; if (sm[i].hr) { hsum += sm[i].hr; hn++; } }
+            float bx = c.left + (b + 0.5f) * cw / buckets;
+            pts.push_back({ bx, c.bottom - (float)(sum / (i1 - i0)) / top * chh });
+            if (hn) hr.push_back({ bx, c.bottom - ((float)(hsum / hn) - 40) / (hrTop - 40) * chh });
+            if (!hn || b + 1 == buckets) { polyline(hr, BAD, 3); hr.clear(); }
         }
         polyline(pts, ACC, 3);
     }
-    fill(rc(c.left, c.bottom + 26, c.left + 18, c.bottom + 44), ACC, 3);
-    text(L"Power", rc(c.left + 28, c.bottom + 20, c.left + 200, c.bottom + 50), 19, MUTE);
-    fill(rc(c.left + 140, c.bottom + 26, c.left + 158, c.bottom + 44), LINE, 3);
-    text(L"Warm-up / cool-down", rc(c.left + 168, c.bottom + 20, c.left + 500, c.bottom + 50), 19, MUTE);
+    float lx = c.left;
+    auto legend = [&](UINT32 col, const wchar_t* s) {
+        fill(rc(lx, c.bottom + 26, lx + 18, c.bottom + 44), col, 3);
+        text(s, rc(lx + 28, c.bottom + 20, lx + 400, c.bottom + 50), 19, MUTE);
+        lx += 28 + textWidth(s, 19, REG) + 28;
+    };
+    legend(ACC, L"Power");
+    if (s.maxHr > 0) legend(BAD, L"Heart rate");
+    legend(LINE, L"Warm-up / cool-down");
 }
 
 // Sets the design-space-to-window scaling; non-16:9 screens get plain bars.
@@ -612,6 +671,7 @@ static void keepAwake(bool on) { SetThreadExecutionState(ES_CONTINUOUS | (on ? E
 
 static void startWorkout() {
     g_wk = Workout();
+    if (cur()) { g_wk.age = cur()->age; g_wk.weightKg = cur()->weight; }
     GetLocalTime(&g_start);
     bikeSetResistance(1);
     g_screen = RIDE;
@@ -621,7 +681,7 @@ static void finishWorkout() {
     g_saved = false;
     if (g_wk.endedInWarmup) g_saveNote = L"Not saved · ended during warm-up";
     else if (!cur()) g_saveNote = L"Not saved · Guest workouts aren't saved";
-    else if (!g_wk.worthSaving()) g_saveNote = L"Not saved · under 5 minutes";
+    else if (!g_wk.worthSaving()) g_saveNote = L"Not saved · main part under " + clock(Workout::kMinMainToSave);
     else if (!saveWorkout(cur()->name, g_start, L"Free ride", g_wk)) g_saveNote = L"Not saved · couldn't write to the Data folder";
     else { g_saved = true; g_saveNote = L"Saved"; reloadProfiles(cur()->name); }
     g_screen = SUMMARY;
@@ -659,7 +719,7 @@ static void tick(double dt) {
     if (g_screen != RIDE) return;
     BikeData b = bikeRead();
     Phase before = g_wk.phase;
-    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance);
+    g_wk.tick(dt, b.cadence, bikePower(b.cadence, b.resistance), b.resistance, heartRate());
     afterPhaseChange(before);
 }
 
@@ -737,16 +797,19 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 // ---- --shot: draw a screen state to a PNG, for checking layouts without the tablet
-static int shot(const wstring& name, const wchar_t* file, UINT w, UINT h) {
+static int shot(wstring name, const wchar_t* file, UINT w, UINT h) {
     g_sim = true;
     if (name != L"home-nobike") { bikeStart(true); Sleep(300); }
     auto ride = [](double secs, bool varyResistance) {
         for (double t = 0; t < secs; t += 0.25) {
             double cad = 82 + 8 * std::sin(t / 37), res = varyResistance ? 10 + 6 * std::sin(t / 95) : 1;
-            g_wk.tick(0.25, cad, bikePower(cad, (int)res), (int)res);
+            int hr = (int)(105 + std::min(t, 300.0) / 300 * 25 + res * 1.5);  // climbs with time and effort
+            g_wk.tick(0.25, cad, bikePower(cad, (int)res), (int)res, hr);
         }
     };
-    bool profiles = name == L"home-profiles" || name.compare(0, 4, L"form") == 0 || name == L"summary-saved" || name == L"history";
+    bool alex = name.size() > 5 && name.compare(name.size() - 5, 5, L"-alex") == 0;  // e.g. main-alex: ride as Alex
+    if (alex) name.resize(name.size() - 5);
+    bool profiles = alex || name == L"home-profiles" || name.compare(0, 4, L"form") == 0 || name == L"summary-saved" || name == L"history";
     if (profiles) {
         if (loadProfiles().empty()) {
             Profile a;
@@ -757,6 +820,8 @@ static int shot(const wstring& name, const wchar_t* file, UINT w, UINT h) {
             saveProfile(s, L"");
             for (WORD d = 0; d < 6; d++) {
                 g_wk = Workout();
+                g_wk.age = 38;
+                g_wk.weightKg = 75;
                 ride(60, false);
                 ride(600 + d * 240, true);
                 g_wk.end();

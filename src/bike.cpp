@@ -25,12 +25,13 @@ static std::atomic<unsigned> g_cmdSeq(0);
 static std::atomic<ULONGLONG> g_lastPacket(0), g_lastData(0), g_cmdTime(0);
 static std::atomic<bool> g_simPedal(true);
 
-static HANDLE openService(const GUID& svc) {
+// Opens the index-th paired device that has this service.
+static HANDLE openService(const GUID& svc, DWORD index = 0) {
     HANDLE h = INVALID_HANDLE_VALUE;
     HDEVINFO di = SetupDiGetClassDevsW(&svc, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (di == INVALID_HANDLE_VALUE) return h;
     SP_DEVICE_INTERFACE_DATA ifd = { sizeof ifd };
-    if (SetupDiEnumDeviceInterfaces(di, nullptr, &svc, 0, &ifd)) {
+    if (SetupDiEnumDeviceInterfaces(di, nullptr, &svc, index, &ifd)) {
         DWORD size = 0;
         SetupDiGetDeviceInterfaceDetailW(di, &ifd, nullptr, 0, &size, nullptr);
         std::vector<BYTE> buf(size);
@@ -63,19 +64,26 @@ static bool findChar(const std::vector<BTH_LE_GATT_CHARACTERISTIC>& chars, BYTE 
 }
 
 // Writes the CCCD; repeated after a dropout because an unbonded bike forgets subscriptions on reconnect.
-static bool subscribe(BTH_LE_GATT_CHARACTERISTIC& c) {
+static bool subscribe(HANDLE h, BTH_LE_GATT_CHARACTERISTIC& c) {
     USHORT n = 0;
-    BluetoothGATTGetDescriptors(g_svc, &c, 0, nullptr, &n, BLUETOOTH_GATT_FLAG_NONE);
+    BluetoothGATTGetDescriptors(h, &c, 0, nullptr, &n, BLUETOOTH_GATT_FLAG_NONE);
     std::vector<BTH_LE_GATT_DESCRIPTOR> d(n);
-    if (!n || FAILED(BluetoothGATTGetDescriptors(g_svc, &c, n, d.data(), &n, BLUETOOTH_GATT_FLAG_NONE))) return false;
+    if (!n || FAILED(BluetoothGATTGetDescriptors(h, &c, n, d.data(), &n, BLUETOOTH_GATT_FLAG_NONE))) return false;
     for (auto& x : d)
         if (x.DescriptorType == ClientCharacteristicConfiguration) {
             BTH_LE_GATT_DESCRIPTOR_VALUE v = {};
             v.DescriptorType = ClientCharacteristicConfiguration;
             v.ClientCharacteristicConfiguration.IsSubscribeToNotification = TRUE;
-            return SUCCEEDED(BluetoothGATTSetDescriptorValue(g_svc, &x, &v, BLUETOOTH_GATT_FLAG_NONE));
+            return SUCCEEDED(BluetoothGATTSetDescriptorValue(h, &x, &v, BLUETOOTH_GATT_FLAG_NONE));
         }
     return false;
+}
+
+static bool listen(HANDLE h, BTH_LE_GATT_CHARACTERISTIC& c, PFNBLUETOOTH_GATT_EVENT_CALLBACK cb, BLUETOOTH_GATT_EVENT_HANDLE* eh) {
+    BLUETOOTH_GATT_VALUE_CHANGED_EVENT_REGISTRATION reg = {};
+    reg.NumCharacteristics = 1;
+    reg.Characteristics[0] = c;
+    return SUCCEEDED(BluetoothGATTRegisterEvent(h, CharacteristicValueChangedEvent, &reg, cb, nullptr, eh, BLUETOOTH_GATT_FLAG_NONE));
 }
 
 static void CALLBACK onNotify(BTH_LE_GATT_EVENT_TYPE, PVOID out, PVOID) {
@@ -98,7 +106,7 @@ static HRESULT send(std::initializer_list<BYTE> body) {
 }
 
 static void startSession() {
-    for (auto& c : g_notify) subscribe(c);
+    for (auto& c : g_notify) subscribe(g_svc, c);
     for (int i = 0; i < 4; i++) { send({ 0xF0, 0xA1, 0x00 }); Sleep(50); }
     send({ 0xF0, 0xA3, 0x00 }); Sleep(50);
     send({ 0xF0, 0xA1, 0x00 }); Sleep(50);
@@ -111,15 +119,55 @@ static bool connect() {
     auto chars = getChars(g_svc);
     bool ok = findChar(chars, 0xF2, g_write) && findChar(chars, 0xF3, g_notify[0]) && findChar(chars, 0xF4, g_notify[1]);
     for (int i = 0; ok && i < 2; i++) {
-        BLUETOOTH_GATT_VALUE_CHANGED_EVENT_REGISTRATION reg = {};
-        reg.NumCharacteristics = 1;
-        reg.Characteristics[0] = g_notify[i];
         BLUETOOTH_GATT_EVENT_HANDLE eh;
-        ok = SUCCEEDED(BluetoothGATTRegisterEvent(g_svc, CharacteristicValueChangedEvent, &reg, onNotify, nullptr, &eh, BLUETOOTH_GATT_FLAG_NONE));
+        ok = listen(g_svc, g_notify[i], onNotify, &eh);
     }
     if (!ok) { CloseHandle(g_svc); g_svc = INVALID_HANDLE_VALUE; }
     return ok;
 }
+
+// ---- heart-rate monitor: standard Heart Rate service 0x180D, measurement characteristic 0x2A37
+static const GUID kHrService = { 0x0000180D, 0x0000, 0x1000, { 0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB } };
+static std::atomic<int> g_hr(0);
+static std::atomic<ULONGLONG> g_hrTime(0);
+
+static void CALLBACK onHeartRate(BTH_LE_GATT_EVENT_TYPE, PVOID out, PVOID) {
+    auto v = ((PBLUETOOTH_GATT_VALUE_CHANGED_EVENT)out)->CharacteristicValue;
+    int bpm = parseHeartRate(v->Data, v->DataSize);
+    if (bpm > 0) { g_hr = bpm; g_hrTime = GetTickCount64(); }
+}
+
+// Uses each paired monitor in turn until one sends data, then stays with it while it does.
+static DWORD WINAPI hrThread(LPVOID) {
+    for (DWORD idx = 0;; idx++) {
+        HANDLE h = openService(kHrService, idx);
+        if (h == INVALID_HANDLE_VALUE) {
+            if (idx == 0) Sleep(5000);  // none paired
+            idx = (DWORD)-1;
+            continue;
+        }
+        BTH_LE_GATT_CHARACTERISTIC c = {};
+        BLUETOOTH_GATT_EVENT_HANDLE eh = nullptr;
+        bool found = false;
+        for (auto& x : getChars(h))
+            if (x.CharacteristicUuid.IsShortUuid && x.CharacteristicUuid.Value.ShortUuid == 0x2A37) { c = x; found = true; }
+        if (found && listen(h, c, onHeartRate, &eh)) {
+            ULONGLONG lastData = GetTickCount64(), lastSub = 0;
+            for (;; Sleep(1000)) {
+                ULONGLONG now = GetTickCount64();
+                if (now < g_hrTime + 5000) { lastData = now; continue; }
+                if (now > lastData + 20000) break;  // quiet for 20 s: try the next paired monitor
+                if (now > lastSub + 5000) { subscribe(h, c); lastSub = now; }  // the strap may have just been put on
+            }
+            BluetoothGATTUnregisterEvent(eh, BLUETOOTH_GATT_FLAG_NONE);
+        } else {
+            Sleep(3000);
+        }
+        CloseHandle(h);
+    }
+}
+
+int heartRate() { return GetTickCount64() < g_hrTime + 5000 ? g_hr.load() : 0; }
 
 static DWORD WINAPI bikeThread(LPVOID) {
     unsigned seq = g_cmdSeq;
@@ -130,6 +178,8 @@ static DWORD WINAPI bikeThread(LPVOID) {
             if (g_cmdSeq != seq) { seq = g_cmdSeq; g_actualRes = g_cmdLevel.load(); }
             g_cadence = g_simPedal ? 80 + (int)(6 * std::sin(now / 4000.0)) : 0;
             g_lastPacket = g_lastData = now;
+            g_hr = g_simPedal ? 130 + (int)(25 * std::sin(now / 45000.0)) : 95;
+            g_hrTime = now;
         }
     }
     while (!connect()) Sleep(3000);
@@ -150,6 +200,7 @@ static DWORD WINAPI bikeThread(LPVOID) {
 void bikeStart(bool sim) {
     g_sim = sim;
     CloseHandle(CreateThread(nullptr, 0, bikeThread, nullptr, 0, nullptr));
+    if (!sim) CloseHandle(CreateThread(nullptr, 0, hrThread, nullptr, 0, nullptr));
 }
 
 BikeData bikeRead() {
