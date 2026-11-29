@@ -1,7 +1,35 @@
-# Echelon Tablet Console
+# Echelon Console
 
-A workout console for the Echelon Connect EX-5 bike, running on an old Windows 8.1 tablet
-(Samsung ATIV Smart PC 500T, Atom Z2760, 32-bit) over Bluetooth LE.
+A workout console for the Echelon Connect EX-5 bike, talking to it over Bluetooth LE. It was built for an old
+Windows 8.1 tablet (Samsung ATIV Smart PC 500T, Atom Z2760, 32-bit), but it should run on any Windows 8.1, 10 or 11
+PC with Bluetooth 4.0 (LE), 32-bit or 64-bit. It's a single small exe that only uses what comes with Windows:
+Direct2D for drawing, the Win32 Bluetooth LE API for the bike, WinHTTP for updates. It needs no runtime, framework
+or app store. The screen scales to any resolution, and it's designed for touch, a mouse or both.
+
+So far it has been tested with the bike only on the 8.1 tablet. It builds and passes its self-checks on Windows 11
+and Windows Server 2022 (CI).
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Home: pick who's riding and a workout](docs/screenshots/home-profiles.png) | ![Free ride](docs/screenshots/main.png) |
+| **Home:** pick who's riding and how | **Free ride:** big numbers, you set the resistance |
+| ![Hills preset program](docs/screenshots/preset-hills.png) | ![Route ride from a GPX file](docs/screenshots/route.png) |
+| **Presets:** the program sets the resistance | **Routes:** resistance follows the GPX route's terrain |
+| ![Workout summary](docs/screenshots/summary-saved.png) | ![Workout history](docs/screenshots/history.png) |
+| **Summary:** saved to the rider's profile as CSV | **History:** every past ride, with power and heart rate |
+
+(Drawn by the app itself with `--shot`, using a simulated bike.)
+
+## Why
+
+Old tablets and laptops usually end up in a drawer or in landfill. They still work, but they can't keep up with
+today's apps. A bike console doesn't need much: big numbers, a Bluetooth connection and a screen. This project gives
+a 2012 tablet a second life as a dedicated, always-ready console, so nobody has to buy new hardware. Every device
+reused is one less piece of e-waste and one less new gadget to make, ship and eventually throw away. 🌍♻️
+
+If you have an old Windows tablet or laptop collecting dust, try it before you recycle it.
 
 - `docs/spec.html`: feature spec and screen mockups
 - `check-ble.cmd`: run on the tablet after pairing; checks Windows sees the bike's data service
@@ -25,4 +53,5 @@ Profiles and workouts are kept in a `Data` folder next to the exe (one folder pe
 somewhere writable, not in Program Files. For route rides, copy GPX files with elevation into a `Routes` folder next to the exe
 (the app creates it the first time Routes is opened).
 
-The bike must be paired first in PC settings → Bluetooth (Windows 8.1 apps can't pair devices).
+The bike must be paired in Windows first: on 8.1, PC settings → PC and devices → Bluetooth; on 10 and 11,
+Settings → Bluetooth & devices. The app doesn't pair devices itself.
