@@ -6,7 +6,7 @@ A workout console for the Echelon Connect EX-5 bike, running on an old Windows 8
 - `docs/spec.html`: feature spec and screen mockups
 - `check-ble.cmd`: run on the tablet after pairing; checks Windows sees the bike's data service
 - `echelon_test.cpp`: console test that reads cadence/resistance and sets resistance (Win32 Bluetooth LE API)
-- `src/`: the console app (`main.cpp` screens, `bike.cpp` Bluetooth, `workout.h` workout logic, `store.cpp` profiles and saved workouts, `selftest.cpp` checks)
+- `src/`: the console app (`main.cpp` screens, `bike.cpp` Bluetooth, `workout.h` workout logic, `store.cpp` profiles and saved workouts, `update.cpp` auto-update from GitHub Releases, `selftest.cpp` checks)
 - `console-setup.cmd`: run once on the tablet, next to the exe, to make it a console (app starts at sign-in, straight to the desktop); `console-setup.cmd remove` undoes it
 - `build.cmd`: builds 32-bit x86 exes with the static runtime into `build\` using VS 2022 Build Tools, and runs the self-checks
 - `VERSION`: the app's version; `build.cmd` stamps it into the exe's file properties and the home screen

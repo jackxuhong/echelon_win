@@ -24,6 +24,7 @@
 #include "bike.h"
 #include "route.h"
 #include "store.h"
+#include "update.h"
 #include "version.h"  // written by build.cmd from VERSION
 #include "workout.h"
 #pragma comment(lib, "user32.lib")
@@ -59,6 +60,7 @@ static float g_alpha = 1, g_scale = 1, g_ox = 0, g_oy = 0;
 enum Screen { HOME, RIDE, SUMMARY, FORM, HISTORY, PRESETS, ROUTES };
 enum Btn { B_NONE, B_EXIT, B_FREE, B_SKIP, B_PAUSE, B_END, B_MINUS, B_PLUS, B_DONE, B_NEW, B_HISTORY, B_SAVE, B_CANCEL,
            B_DELETE, B_DEL_YES, B_DEL_NO, B_VIEW, B_BACK, B_PRESETS, B_START, B_EXIT_YES, B_EXIT_NO, B_ROUTES, B_RIDE_ROUTE,
+           B_UPD_YES, B_UPD_NO,
            B_PROFILE = 100,  // + 0 for Guest, + 1 + index for a profile
            B_EDIT = 200,     // + profile index
            B_PROG = 300,     // + Program
@@ -89,6 +91,7 @@ static wstring g_formErr;
 static int g_formErrField = -1;
 static bool g_confirm;
 static bool g_confirmExit;  // home screen's Exit asks first
+static bool g_updateIgnored;  // Ignore hides the update offer until the next start
 
 // history
 static std::vector<Saved> g_hist;
@@ -284,7 +287,9 @@ static float barButton(int id, const wstring& s, int style = ST_GHOST) {
 }
 
 // A modal Cancel / yes dialog over the dimmed screen. Draw it last: it drops the screen's touch targets.
-static void dialog(const wstring& title, const wstring& body, int noId, int yesId, const wstring& yes, int yesStyle) {
+// noId B_NONE: no buttons, for a wait.
+static void dialog(const wstring& title, const wstring& body, int noId, int yesId, const wstring& yes, int yesStyle,
+                   const wstring& no = L"Cancel") {
     g_hits.clear();
     float a = g_alpha;
     g_alpha = 0.85f;
@@ -295,7 +300,8 @@ static void dialog(const wstring& title, const wstring& body, int noId, int yesI
     outline(d, LINE, 16, 2);
     text(title, rc(d.left + 40, d.top + 30, d.right - 40, d.top + 84), 34, FG, SEMI);
     text(body, rc(d.left + 40, d.top + 90, d.right - 40, d.top + 124), 22, MUTE);
-    button(noId, rc(d.left + 40, d.bottom - 110, d.left + 320, d.bottom - 36), L"Cancel", ST_NORMAL);
+    if (noId == B_NONE) return;
+    button(noId, rc(d.left + 40, d.bottom - 110, d.left + 320, d.bottom - 36), no, ST_NORMAL);
     button(yesId, rc(d.right - 320, d.bottom - 110, d.right - 40, d.bottom - 36), yes, yesStyle);
 }
 
@@ -398,7 +404,15 @@ static void drawHome() {
         text(modes[i].sub, rc(r.left + 27, r.bottom - 64, r.right - 27, r.bottom - 30), 20, modes[i].enabled ? MUTE : FG);
         g_alpha = a;
     }
+    Update u = updateState();
     if (g_confirmExit) dialog(L"Exit Echelon Console?", L"This closes the app and goes back to Windows.", B_EXIT_NO, B_EXIT_YES, L"Exit", ST_ACCENT);
+    else if (u == Update::Available && !g_updateIgnored)
+        dialog(L"Update available", L"Version " + updateVersion() + L" is ready to install. You have " APP_VERSION L".",
+               B_UPD_NO, B_UPD_YES, L"Upgrade", ST_ACCENT, L"Ignore");
+    else if (u == Update::Failed && !g_updateIgnored)
+        dialog(L"Update failed", updateError(), B_UPD_NO, B_UPD_YES, L"Try again", ST_ACCENT, L"Ignore");
+    else if (u == Update::Downloading || u == Update::Installing)
+        dialog(L"Updating to " + updateVersion() + L"…", L"The app restarts by itself when it's done.", B_NONE, B_NONE, L"", 0);
 }
 
 static void drawRide() {
@@ -1013,6 +1027,8 @@ static void onButton(int id) {
     switch (id) {
     case B_EXIT: case B_EXIT_NO: g_confirmExit = id == B_EXIT; return;
     case B_EXIT_YES: PostQuitMessage(0); return;
+    case B_UPD_YES: updateInstall(); return;
+    case B_UPD_NO: g_updateIgnored = true; return;
     case B_FREE: startWorkout(false); return;
     case B_PRESETS: g_screen = PRESETS; return;
     case B_START: startWorkout(true); return;
@@ -1103,6 +1119,7 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ULONGLONG now = GetTickCount64();
         tick((now - last) / 1000.0);
         last = now;
+        if (updateState() == Update::Installing) PostQuitMessage(0);  // install.cmd /update is waiting for us to go
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
@@ -1295,6 +1312,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         return 0;
     }
     bikeStart(g_sim);
+    updateCheck(exeDir);
 
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndProc;

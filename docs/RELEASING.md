@@ -103,7 +103,19 @@ the old copy, answer **Y** again when installing, so sign-in starts the installe
 
 ### Upgrading
 
-Unzip the newer zip and run its `install.cmd`. If the app is open, the installer asks you to tap **Exit** first. It
+**Automatically:** each time the app starts, it asks GitHub for the latest release. If that's newer, the home screen
+shows **"Update available"**:
+
+- **Upgrade** downloads the zip and checks it against the SHA-256 checksum GitHub publishes for it. The app then
+  closes, a small window installs the new version (keeping `Data` and `Routes`, with no questions), and the new
+  version starts.
+- **Ignore** hides it until the app next starts.
+
+The check needs Wi-Fi when the app starts. Without it, or if GitHub can't be reached, nothing is shown. Only an
+installed copy checks; one run from `build\` doesn't. The first release with auto-update is 1.1.0, so a tablet with
+1.0.0 needs one upgrade by hand.
+
+**By hand:** unzip the newer zip and run its `install.cmd`. If the app is open, the installer asks you to tap **Exit** first. It
 replaces the program and keeps `Data` (profiles and workouts) and `Routes`. Answer **N** to the console-mode
 question if console mode is already set up; **Y** sets it up again and is harmless.
 
@@ -126,6 +138,8 @@ stays as you set it in `netplwiz`.
 ## Troubleshooting
 
 - **"Echelon Console is running"** when installing or uninstalling: tap **Exit** on the app's home screen first.
+- **No "Update available" although there's a newer release**: check the tablet's Wi-Fi, and that the release has
+  finished publishing on the Actions tab. If the download fails, the app says so and offers **Try again**.
 - **"Connecting to bike…" never ends**: something else is connected to the bike, such as the phone app or the other
   tablet. Close it, or turn the bike off and on. `check-ble.cmd` (in the repo) checks that Windows sees the bike.
 - **Console mode opens the Start screen**: run `console-setup.cmd` from the install folder again.
