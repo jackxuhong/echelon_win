@@ -24,6 +24,8 @@ static std::atomic<int> g_cadence(0), g_actualRes(0), g_cmdLevel(0);
 static std::atomic<unsigned> g_cmdSeq(0);
 static std::atomic<ULONGLONG> g_lastPacket(0), g_lastData(0), g_cmdTime(0);
 static std::atomic<bool> g_simPedal(true);
+static std::atomic<bool> g_on(false);  // the app wants the bike and monitor connected
+static BLUETOOTH_GATT_EVENT_HANDLE g_events[2];
 
 // Opens the index-th paired device that has this service.
 static HANDLE openService(const GUID& svc, DWORD index = 0) {
@@ -113,16 +115,22 @@ static void startSession() {
     send({ 0xF0, 0xB0, 0x01, 0x01 });
 }
 
+// Stops listening and closes the bike's handle. With no keep-alives and nothing open, Windows drops the link.
+static void disconnect() {
+    for (auto& e : g_events)
+        if (e) { BluetoothGATTUnregisterEvent(e, BLUETOOTH_GATT_FLAG_NONE); e = nullptr; }
+    if (g_svc != INVALID_HANDLE_VALUE) { CloseHandle(g_svc); g_svc = INVALID_HANDLE_VALUE; }
+    g_lastPacket = 0;
+    g_lastData = 0;
+}
+
 static bool connect() {
     g_svc = openService(echelonUuid(0xF1));
     if (g_svc == INVALID_HANDLE_VALUE) return false;
     auto chars = getChars(g_svc);
     bool ok = findChar(chars, 0xF2, g_write) && findChar(chars, 0xF3, g_notify[0]) && findChar(chars, 0xF4, g_notify[1]);
-    for (int i = 0; ok && i < 2; i++) {
-        BLUETOOTH_GATT_EVENT_HANDLE eh;
-        ok = listen(g_svc, g_notify[i], onNotify, &eh);
-    }
-    if (!ok) { CloseHandle(g_svc); g_svc = INVALID_HANDLE_VALUE; }
+    for (int i = 0; ok && i < 2; i++) ok = listen(g_svc, g_notify[i], onNotify, &g_events[i]);
+    if (!ok) disconnect();
     return ok;
 }
 
@@ -140,6 +148,7 @@ static void CALLBACK onHeartRate(BTH_LE_GATT_EVENT_TYPE, PVOID out, PVOID) {
 // Uses each paired monitor in turn until one sends data, then stays with it while it does.
 static DWORD WINAPI hrThread(LPVOID) {
     for (DWORD idx = 0;; idx++) {
+        while (!g_on) Sleep(200);
         HANDLE h = openService(kHrService, idx);
         if (h == INVALID_HANDLE_VALUE) {
             if (idx == 0) Sleep(5000);  // none paired
@@ -153,7 +162,7 @@ static DWORD WINAPI hrThread(LPVOID) {
             if (x.CharacteristicUuid.IsShortUuid && x.CharacteristicUuid.Value.ShortUuid == 0x2A37) { c = x; found = true; }
         if (found && listen(h, c, onHeartRate, &eh)) {
             ULONGLONG lastData = GetTickCount64(), lastSub = 0;
-            for (;; Sleep(1000)) {
+            for (; g_on; Sleep(1000)) {
                 ULONGLONG now = GetTickCount64();
                 if (now < g_hrTime + 5000) { lastData = now; continue; }
                 if (now > lastData + 20000) break;  // quiet for 20 s: try the next paired monitor
@@ -182,20 +191,26 @@ static DWORD WINAPI bikeThread(LPVOID) {
             g_hrTime = now;
         }
     }
-    while (!connect()) Sleep(3000);
-    startSession();
-    g_lastPacket = GetTickCount64();
-    int poll = 1;
-    for (ULONGLONG next = 0;; Sleep(50)) {
-        if (g_cmdSeq != seq) { seq = g_cmdSeq; send({ 0xF0, 0xB1, 0x01, (BYTE)g_cmdLevel.load() }); }
-        ULONGLONG now = GetTickCount64();
-        if (now < next) continue;
-        next = now + 2000;
-        send({ 0xF0, 0xA0, 0x01, (BYTE)poll });  // keep-alive
-        poll = poll >= 255 ? 1 : poll + 1;
-        if (now > g_lastPacket + 6000) startSession();  // quiet for 6 s: resubscribe, as in the tested console
+    for (;;) {
+        while (!g_on) Sleep(200);
+        if (!connect()) { Sleep(3000); continue; }
+        startSession();
+        g_lastPacket = GetTickCount64();
+        int poll = 1;
+        for (ULONGLONG next = 0; g_on; Sleep(50)) {
+            if (g_cmdSeq != seq) { seq = g_cmdSeq; send({ 0xF0, 0xB1, 0x01, (BYTE)g_cmdLevel.load() }); }
+            ULONGLONG now = GetTickCount64();
+            if (now < next) continue;
+            next = now + 2000;
+            send({ 0xF0, 0xA0, 0x01, (BYTE)poll });  // keep-alive
+            poll = poll >= 255 ? 1 : poll + 1;
+            if (now > g_lastPacket + 6000) startSession();  // quiet for 6 s: resubscribe, as in the tested console
+        }
+        disconnect();
     }
 }
+
+void bikeConnect(bool on) { g_on = on; }
 
 void bikeStart(bool sim) {
     g_sim = sim;

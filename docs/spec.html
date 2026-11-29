@@ -207,7 +207,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
   <ul>
     <li><b>Guest</b> is built in, always listed first, and selected each time the app starts. It can't be edited or deleted, and has no age or weight.</li>
     <li>Guest workouts are never saved.</li>
-    <li>The profile picker shows names only. Age and weight appear only in the profile form.</li>
+    <li>The profile picker shows names only. Age and weight appear only in the profile form. Profiles are listed oldest first, then by name; those without an age come last. There can be up to 12, in two rows of tiles.</li>
     <li>Other profiles can be added, edited and deleted. Deleting a profile also deletes its workout history, after a confirmation that says how many workouts will go.</li>
   </ul>
   <h3>What each feature needs</h3>
@@ -227,7 +227,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
   <h2 id="devices">Devices</h2>
   <ul>
     <li><b>Pairing</b> happens once, in PC settings → Bluetooth. Windows 8.1 apps can't pair devices themselves.</li>
-    <li><b>Bike</b>: the app connects at launch and reconnects by itself after a dropout, the same way the console test did. Workouts can't start until the bike is connected.</li>
+    <li><b>Bike</b>: the app connects to the bike and the heart-rate monitor only while a workout is being picked or ridden (Free ride, Presets, Routes), and lets them go on the home screen and after a workout, so both can sleep. It reconnects by itself after a dropout, the same way the console test did. Presets and routes can't start until the bike is connected.</li>
     <li><b>Heart-rate monitor</b>: any paired Bluetooth Smart (BLE) monitor that uses the standard heart-rate service. It's optional. If several are paired, the first one that's on is used.</li>
     <li>The top bar always shows the bike and heart-rate status. If the monitor drops mid-workout, heart rate shows <code>--</code> and the workout continues.</li>
   </ul>
@@ -538,7 +538,7 @@ figcaption b { color: var(--fg); font-family: var(--f-display); font-size: 1.05r
     <li><b>Heart-rate programs</b> adjust resistance every 30 s and stay between levels 1 and 24. The prompt shows after 2 minutes below target at the limit, or whenever cadence is under 60 rpm. − / + move the target by 5 bpm.</li>
     <li><b>Offset range</b> is −10 to +10, and routes get the same − / + offset as the presets.</li>
     <li><b>Preset programs</b>: Hills, Intervals, Pyramid, Fat burn, Cardio, with the levels in the table above.</li>
-    <li><b>Totals include warm-up and cool-down</b>, but only the main part counts toward the 5-minute save rule.</li>
+    <li><b>Totals include warm-up and cool-down</b>, but only the main part counts toward the 1-minute save rule.</li>
     <li><b>Deleting a profile deletes its history</b>, after a confirmation.</li>
     <li><b>Single workouts can't be deleted</b> from history in this version.</li>
     <li><b>The app always starts on Guest</b>, rather than on the last profile used.</li>

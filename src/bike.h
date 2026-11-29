@@ -7,6 +7,7 @@ struct BikeData {
 };
 
 void bikeStart(bool sim);  // starts the background threads for the bike and the heart-rate monitor
+void bikeConnect(bool on);  // connect to both, or let them go so they can sleep (--sim stays connected)
 BikeData bikeRead();
 void bikeSetResistance(int level);  // sent from the background thread
 void bikeSimTogglePedal();          // --sim only
