@@ -68,6 +68,13 @@ int main() {
         Route n;  // a point without elevation: listed, but greyed out
         CHECK(parseGpx("<trkpt lat=\"0\" lon=\"0\"/><rtept lat=\"0.001\" lon=\"0\"><ele>5</ele></rtept>", n) && !n.hasEle);
         CHECK(!parseGpx("<trkpt lat=\"0\" lon=\"0\"><ele>1</ele></trkpt>", n));  // one point is not a route
+        CHECK(parseGpx("<rtept lat=\"0\" lon=\"0\"><ele>1</ele></rtept><trkpt lat=\"0.001\" lon=\"0\"/>"
+                       "<rtept lat=\"0.002\" lon=\"0\"><ele>3</ele></rtept>", n) && n.dist.size() == 3 && !n.hasEle && n.ele[2] == 3);
+        std::string big;  // a 2 MB track: was quadratic, about 5 s here and minutes on the tablet
+        for (int i = 0; i < 20000; i++)
+            big += "<trkpt lat=\"" + std::to_string(i * 1e-4) + "\" lon=\"0\"><ele>100</ele><time>2026-01-01T00:00:00Z</time></trkpt>\n";
+        ULONGLONG t0 = GetTickCount64();
+        CHECK(parseGpx(big, n) && n.dist.size() == 20000 && n.hasEle && GetTickCount64() - t0 < 1000);
         // Resistance for a 75 kg rider at 80 rpm (30 km/h): flat 174 W -> 18; 3% 382 W -> 25; downhill and standing still -> 1
         CHECK(routeLevel(0, 80, 75) == 18 && routeLevel(0.03, 80, 75) == 25 && routeLevel(0.2, 80, 75) == 32);
         CHECK(routeLevel(-0.05, 80, 75) == 1 && routeLevel(0.05, 0, 75) == 1);

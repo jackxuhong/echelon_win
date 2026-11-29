@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 using std::string;
 
@@ -58,19 +59,25 @@ bool parseGpx(const string& xml, Route& r) {
     if (n0 != string::npos && n1 != string::npos) r.name = widen(unescape(xml.substr(n0 + 6, n1 - n0 - 6)));
     bool allEle = true;
     double lat0 = 0, lon0 = 0;
-    for (size_t p = 0;;) {
-        size_t a = xml.find("<trkpt", p), b = xml.find("<rtept", p);
-        p = std::min(a, b);
-        if (p == string::npos) break;
+    // The next "<trkpt" and "<rtept" at or after `from`. Each is searched for again only once passed, so a file of
+    // only trkpts isn't rescanned to the end for an rtept at every point (that took minutes on the tablet).
+    size_t a = xml.find("<trkpt"), b = xml.find("<rtept");
+    auto nextPoint = [&](size_t from) {
+        if (a < from) a = xml.find("<trkpt", from);
+        if (b < from) b = xml.find("<rtept", from);
+        return std::min(a, b);
+    };
+    for (size_t p = nextPoint(0), next; p != string::npos; p = next) {
         size_t close = xml.find('>', p);
         if (close == string::npos) break;
         string tag = xml.substr(p, close - p);
         double lat, lon;
-        p = close + 1;
+        next = nextPoint(close + 1);
         if (!attr(tag, "lat", lat) || !attr(tag, "lon", lon)) continue;
         // The point's own <ele>, if it comes before the next point.
-        size_t next = std::min(xml.find("<trkpt", p), xml.find("<rtept", p)), e = xml.find("<ele>", p);
-        bool has = tag.back() != '/' && e != string::npos && e < next;
+        size_t e = std::string_view(xml).substr(close + 1, next - (close + 1)).find("<ele>");
+        bool has = tag.back() != '/' && e != string::npos;
+        e += close + 1;
         allEle = allEle && has;
         double d = 0;
         if (!r.dist.empty()) {  // haversine
