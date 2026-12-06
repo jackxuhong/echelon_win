@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <!-- Echelon Console icon: an old tablet running the console. make-icon.ps1 draws the same shapes into src\app.ico. -->
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#1a2128"/>
+  <rect x="9" y="14" width="46" height="34" rx="5" fill="none" stroke="#c9d2da" stroke-width="3.5"/>
+  <rect x="27" y="51" width="10" height="3" rx="1.5" fill="#c9d2da"/>
+  <circle cx="32" cy="31" r="11" fill="none" stroke="#ffb347" stroke-width="3.5"/>
+  <polyline points="14,31.5 22,31.5 25.5,25 29.5,38 33.5,21 37,31.5 50,31.5" fill="none" stroke="#ff6b5e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

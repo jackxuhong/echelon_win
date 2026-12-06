@@ -2,6 +2,9 @@
 #include <winver.h>
 #include "version.h"
 
+// The first icon is what Explorer, shortcuts and the taskbar show. Made by make-icon.ps1 from docs\icon.svg.
+1 ICON "app.ico"
+
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
 PRODUCTVERSION APP_MAJOR, APP_MINOR, APP_PATCH, 0
